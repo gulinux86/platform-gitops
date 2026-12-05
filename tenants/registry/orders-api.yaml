@@ -1,0 +1,5 @@
+# orders-api (github.com/gulinux86/orders-api), onboarded by onboard-app. Values in app-gitops
+# (apps/orders-api/).
+name: orders-api
+team: platform
+gateway: true
