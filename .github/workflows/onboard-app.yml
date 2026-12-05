@@ -65,7 +65,7 @@ concurrency:
 
 env:
   # service-release, as every new repository pins it. Bump with ci-templates.
-  CI_TEMPLATES_REF:  # master
+  CI_TEMPLATES_REF: 0b86a220c2ffd7c72867a7f9ca20acb56c7dd08b # master
   TOPIC: platform-onboarded
 
 jobs:
@@ -99,6 +99,9 @@ jobs:
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
+          # Checked first: a bad pin would only surface in the new repository's first
+          # build, after the repository is created.
+          [[ "$CI_TEMPLATES_REF" =~ ^[0-9a-f]{40}$ ]] || fail "CI_TEMPLATES_REF '$CI_TEMPLATES_REF' must be a full commit SHA of ci-templates"
           NAME_RE='^[a-z][a-z0-9-]{0,38}[a-z0-9]$'
           [[ "$NAME" =~ $NAME_RE ]] || fail "name '$NAME': 2-40 lowercase letters, digits and hyphens, starting with a letter"
           [[ "$TEAM" =~ $NAME_RE ]] || fail "team '$TEAM': lowercase letters, digits and hyphens"
