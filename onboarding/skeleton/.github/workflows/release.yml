@@ -1,0 +1,27 @@
+# Build, scan and release through the platform (ci-templates' service-release):
+#   pull request  build + scan, nothing pushed
+#   push to main  build + scan + push to ECR apps/__NAME__, then a pull request in
+#                 app-gitops pinning the new digest in apps/__NAME__/values.yaml
+name: release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: __OWNER__/ci-templates/.github/workflows/service-release.yml@__CI_TEMPLATES_REF__
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      app: __NAME__
+    secrets:
+      ecr-push-role-arn: ${{ secrets.ECR_PUSH_ROLE_ARN }}
+      gitops-app-client-id: ${{ secrets.GITOPS_APP_CLIENT_ID }}
+      gitops-app-private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}

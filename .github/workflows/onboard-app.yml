@@ -1,0 +1,309 @@
+# Onboard an application end to end, with nothing done by hand — what Backstage's
+# "Novo serviço" template will call:
+#
+#   1. validate   the name, team and route; nothing else already claims them
+#   2. repository <owner>/<name> from onboarding/skeleton/, with its release secrets
+#   3. build      the push starts its release workflow (ci-templates service-release):
+#                 build, scan, push to ECR apps/<name>. Not onboarded yet, so it ends
+#                 there and leaves the image as the artifact `release-image`
+#   4. app-gitops apps/<name>/values.yaml pinning that image — pull request, required
+#                 checks, merge
+#   5. here       tenants/registry/<name>.yaml — pull request, required checks, merge.
+#                 After step 4 on purpose: this repository's CI refuses a tenant whose
+#                 values file is not in app-gitops yet
+#
+# Argo CD then creates app-<name> and deploys it. The cluster is private, so the
+# deploy is checked from inside it, not from this runner (see the run summary).
+#
+# Re-runnable: a repository carrying the `platform-onboarded` topic is this
+# workflow's own, and a run for it resumes where the last one stopped.
+#
+# Credentials:
+#   ONBOARD_TOKEN           repository secret. Fine-grained token: create repositories,
+#                           push, secrets, pull requests. A GitHub App cannot create a
+#                           repository on a personal account; on an organisation it
+#                           replaces this
+#   in the `onboarding` environment (deployments from main only):
+#   ECR_PUSH_ROLE_ARN       } copied into the new repository for its release workflow
+#   GITOPS_APP_CLIENT_ID    }
+#   GITOPS_APP_PRIVATE_KEY  }
+name: onboard-app
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Application name — repository, apps/<name>, namespace app-<name>
+        type: string
+        required: true
+      team:
+        description: Owning team
+        type: string
+        required: true
+        default: platform
+      path:
+        description: Route on the shared gateway (empty → /<name>)
+        type: string
+        required: false
+        default: ""
+      secrets:
+        description: May read apps/<name>/* in Secrets Manager
+        type: boolean
+        default: false
+      visibility:
+        description: Repository visibility
+        type: choice
+        options: [public, private]
+        default: public
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onboard-app-${{ inputs.name }}
+  cancel-in-progress: false
+
+env:
+  # service-release, as every new repository pins it. Bump with ci-templates.
+  CI_TEMPLATES_REF:  # master
+  TOPIC: platform-onboarded
+
+jobs:
+  onboard:
+    runs-on: ubuntu-latest
+    environment: onboarding
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.ONBOARD_TOKEN }}
+      OWNER: ${{ github.repository_owner }}
+      NAME: ${{ inputs.name }}
+      TEAM: ${{ inputs.team }}
+      ROUTE: ${{ inputs.path }}
+      SECRETS: ${{ inputs.secrets }}
+      VISIBILITY: ${{ inputs.visibility }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Git identity and credentials
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git config --global user.name "onboard-app"
+          git config --global user.email "onboard-app@users.noreply.github.com"
+
+      - name: Validate
+        id: validate
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          NAME_RE='^[a-z][a-z0-9-]{0,38}[a-z0-9]$'
+          [[ "$NAME" =~ $NAME_RE ]] || fail "name '$NAME': 2-40 lowercase letters, digits and hyphens, starting with a letter"
+          [[ "$TEAM" =~ $NAME_RE ]] || fail "team '$TEAM': lowercase letters, digits and hyphens"
+          ROUTE="${ROUTE:-/$NAME}"
+          [[ "$ROUTE" =~ ^/[a-z0-9]([a-z0-9/-]*[a-z0-9])?$ ]] || fail "path '$ROUTE': /, then lowercase letters, digits, hyphens and slashes"
+
+          # Ours when the repository carries the topic: resume. Anything else holding
+          # the name is someone else's.
+          RESUME=false
+          if gh repo view "$OWNER/$NAME" --json name >/dev/null 2>&1; then
+            gh repo view "$OWNER/$NAME" --json repositoryTopics -q '.repositoryTopics[].name' | grep -qx "$TOPIC" \
+              || fail "$OWNER/$NAME already exists and was not created by onboard-app"
+            RESUME=true
+            echo "::notice::$OWNER/$NAME was created by an earlier run: resuming"
+          fi
+
+          git clone -q --depth 1 "https://github.com/$OWNER/app-gitops.git" "$RUNNER_TEMP/app-gitops"
+          if [ "$RESUME" = false ]; then
+            [ ! -e "tenants/registry/$NAME.yaml" ] || fail "tenants/registry/$NAME.yaml already exists"
+            [ ! -e "$RUNNER_TEMP/app-gitops/apps/$NAME" ] || fail "apps/$NAME already exists in app-gitops"
+          fi
+          # Another application's route. Two HTTPRoutes on one path would split its
+          # traffic between them.
+          CLAIMED=$(grep -rlxF --include=values.yaml "  path: $ROUTE" "$RUNNER_TEMP/app-gitops/apps" | grep -v "/apps/$NAME/" || true)
+          [ -z "$CLAIMED" ] || fail "path $ROUTE is already routed by ${CLAIMED#"$RUNNER_TEMP/app-gitops/"}"
+
+          {
+            echo "route=$ROUTE"
+            echo "resume=$RESUME"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Repository
+        env:
+          RESUME: ${{ steps.validate.outputs.resume }}
+        run: |
+          set -euo pipefail
+          if [ "$RESUME" = false ]; then
+            gh repo create "$OWNER/$NAME" "--$VISIBILITY" \
+              --description "$NAME — onboarded by the platform (team $TEAM)"
+            gh repo edit "$OWNER/$NAME" --add-topic "$TOPIC"
+          fi
+
+      # Before the first push, which starts the release workflow that reads them.
+      - name: Release secrets
+        env:
+          ECR_PUSH_ROLE_ARN: ${{ secrets.ECR_PUSH_ROLE_ARN }}
+          GITOPS_APP_CLIENT_ID: ${{ secrets.GITOPS_APP_CLIENT_ID }}
+          GITOPS_APP_PRIVATE_KEY: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          for S in ECR_PUSH_ROLE_ARN GITOPS_APP_CLIENT_ID GITOPS_APP_PRIVATE_KEY; do
+            [ -n "${!S}" ] || { echo "::error::secret $S is not set in the onboarding environment"; exit 1; }
+            printf '%s' "${!S}" | gh secret set "$S" -R "$OWNER/$NAME"
+          done
+
+      - name: Push the skeleton
+        id: push
+        env:
+          ROUTE: ${{ steps.validate.outputs.route }}
+        run: |
+          set -euo pipefail
+          if ! SHA=$(gh api "repos/$OWNER/$NAME/commits/main" -q .sha 2>/dev/null); then
+            SRC="$RUNNER_TEMP/src"
+            cp -r onboarding/skeleton "$SRC"
+            # Values are validated above: none can hold the | delimiter.
+            find "$SRC" -type f -exec sed -i \
+              -e "s|__NAME__|$NAME|g" -e "s|__OWNER__|$OWNER|g" -e "s|__TEAM__|$TEAM|g" \
+              -e "s|__PATH__|$ROUTE|g" -e "s|__CI_TEMPLATES_REF__|$CI_TEMPLATES_REF|g" {} +
+            if grep -rn '__[A-Z_]*__' "$SRC"; then
+              echo "::error::placeholders left in the skeleton"; exit 1
+            fi
+            git -C "$SRC" init -q -b main
+            git -C "$SRC" add -A
+            git -C "$SRC" commit -qm "feat: $NAME, from the platform's service skeleton" -m "Onboarded by $RUN_URL"
+            git -C "$SRC" push -q "https://github.com/$OWNER/$NAME.git" main
+            SHA=$(git -C "$SRC" rev-parse HEAD)
+          fi
+          echo "sha=$SHA" >>"$GITHUB_OUTPUT"
+
+      - name: First build
+        id: build
+        env:
+          SHA: ${{ steps.push.outputs.sha }}
+        run: |
+          set -euo pipefail
+          REPO="$OWNER/$NAME"
+          RUN=""
+          for _ in $(seq 1 30); do
+            RUN=$(gh run list -R "$REPO" --workflow release.yml --commit "$SHA" --event push \
+              --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
+            [ -n "$RUN" ] && break
+            sleep 10
+          done
+          [ -n "$RUN" ] || { echo "::error::no release run started for $REPO@$SHA"; exit 1; }
+          echo "release run: https://github.com/$REPO/actions/runs/$RUN"
+          gh run watch "$RUN" -R "$REPO" --exit-status --interval 30 >/dev/null \
+            || { echo "::error::the first build failed: https://github.com/$REPO/actions/runs/$RUN"; exit 1; }
+          gh run download "$RUN" -R "$REPO" -n release-image -D "$RUNNER_TEMP/release-image"
+          IMAGE=$(cat "$RUNNER_TEMP/release-image/image.txt")
+          [[ "$IMAGE" == *@sha256:* ]] || { echo "::error::unexpected image '$IMAGE'"; exit 1; }
+          echo "image=$IMAGE" >>"$GITHUB_OUTPUT"
+
+      - name: Pull request helper
+        run: |
+          set -euo pipefail
+          # propose <repo> <file> <title>: the file is already written in the clone at
+          # $RUNNER_TEMP/<repo name>. Opens (or reuses) the pull request, waits for the
+          # branch protection's required checks and merges it. Already on main: nothing.
+          cat >"$RUNNER_TEMP/propose.sh" <<'SCRIPT'
+          set -euo pipefail
+          REPO="$1" FILE="$2" TITLE="$3"
+          DIR="$RUNNER_TEMP/${REPO#*/}"
+          BRANCH="onboard/$NAME"
+          cd "$DIR"
+          if git cat-file -e "origin/main:$FILE" 2>/dev/null; then
+            echo "$FILE is already on $REPO main"; exit 0
+          fi
+          git checkout -q -B "$BRANCH"
+          git add "$FILE"
+          git commit -qm "$TITLE" -m "Onboarded by $RUN_URL"
+          git push -qf origin "$BRANCH"
+          PR=$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json url -q '.[0].url')
+          if [ -z "$PR" ]; then
+            PR=$(gh pr create -R "$REPO" --head "$BRANCH" --base main --title "$TITLE" \
+              --body "$(printf 'Adds `%s` for **%s** (team `%s`).\n\nOpened by onboard-app: %s' "$FILE" "$NAME" "$TEAM" "$RUN_URL")")
+          fi
+          echo "pull request: $PR"
+          echo "- $REPO: $PR" >>"$GITHUB_STEP_SUMMARY"
+
+          WANT=$(gh api "repos/$REPO/branches/main/protection/required_status_checks" -q '.contexts | length')
+          for _ in $(seq 1 90); do
+            # Exits non-zero while checks are pending or before any is reported.
+            STATES=$(gh pr checks "$PR" -R "$REPO" --required --json bucket -q '[.[].bucket]' 2>/dev/null || true)
+            jq -e 'type == "array"' <<<"$STATES" >/dev/null 2>&1 || STATES='[]'
+            if jq -e 'any(.[]; . == "fail" or . == "cancel")' <<<"$STATES" >/dev/null; then
+              echo "::error::required checks failed: $PR"; exit 1
+            fi
+            if [ "$(jq '[.[] | select(. == "pass")] | length' <<<"$STATES")" -ge "$WANT" ]; then
+              gh pr merge "$PR" -R "$REPO" --squash --delete-branch
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::required checks did not finish in 30 minutes: $PR"; exit 1
+          SCRIPT
+
+      - name: app-gitops — values
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+          ROUTE: ${{ steps.validate.outputs.route }}
+        run: |
+          set -euo pipefail
+          # Fresh: main has likely moved during the build.
+          rm -rf "$RUNNER_TEMP/app-gitops"
+          git clone -q "https://github.com/$OWNER/app-gitops.git" "$RUNNER_TEMP/app-gitops"
+          mkdir -p "$RUNNER_TEMP/app-gitops/apps/$NAME"
+          cat >"$RUNNER_TEMP/app-gitops/apps/$NAME/values.yaml" <<EOF
+          # $NAME (github.com/$OWNER/$NAME), team $TEAM, onboarded by platform-gitops'
+          # onboard-app. Platform defaults from charts/service; only what is its own here.
+          #
+          # \`image:\` is written by the service's release pipeline (ci-templates'
+          # service-release): every push to its main opens a pull request changing it.
+          image: $IMAGE
+
+          route:
+            path: $ROUTE
+          EOF
+          bash "$RUNNER_TEMP/propose.sh" "$OWNER/app-gitops" "apps/$NAME/values.yaml" "feat: onboard $NAME"
+
+      - name: platform-gitops — tenant
+        run: |
+          set -euo pipefail
+          git clone -q "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/platform-gitops"
+          FILE="tenants/registry/$NAME.yaml"
+          {
+            echo "# $NAME (github.com/$OWNER/$NAME), onboarded by onboard-app. Values in app-gitops"
+            echo "# (apps/$NAME/)."
+            echo "name: $NAME"
+            echo "team: $TEAM"
+            echo "gateway: true"
+            if [ "$SECRETS" = true ]; then echo "secrets: true"; fi
+          } >"$RUNNER_TEMP/platform-gitops/$FILE"
+          bash "$RUNNER_TEMP/propose.sh" "$GITHUB_REPOSITORY" "$FILE" "feat: admit $NAME"
+
+      - name: Summary
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+          ROUTE: ${{ steps.validate.outputs.route }}
+        run: |
+          cat >>"$GITHUB_STEP_SUMMARY" <<EOF
+
+          ### $NAME onboarded
+
+          | | |
+          |---|---|
+          | Repository | https://github.com/$OWNER/$NAME |
+          | Image | \`$IMAGE\` |
+          | Namespace / Argo CD Application | \`app-$NAME\` |
+          | Route | \`$ROUTE\` on the shared gateway |
+
+          Argo CD picks the tenant up on its next refresh. From inside the VPC:
+
+          \`\`\`bash
+          kubectl get application app-$NAME -n argocd
+          kubectl get pods,hpa,httproute -n app-$NAME
+          curl -s http://<internal ALB>$ROUTE/
+          \`\`\`
+          EOF

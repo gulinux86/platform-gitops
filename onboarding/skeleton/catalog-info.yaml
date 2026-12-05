@@ -1,0 +1,13 @@
+# The service in the platform's catalog (Backstage).
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: __NAME__
+  annotations:
+    github.com/project-slug: __OWNER__/__NAME__
+    argocd/app-name: app-__NAME__
+    backstage.io/kubernetes-namespace: app-__NAME__
+spec:
+  type: service
+  owner: __TEAM__
+  lifecycle: experimental
