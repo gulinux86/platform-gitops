@@ -1,0 +1,35 @@
+# Backstage — wave 12, after the tenants (11): the portal over what the platform runs.
+#
+# Plain manifests from components/backstage/, not the upstream chart: one Deployment,
+# one Postgres, one ExternalSecret — fewer moving parts than the chart's options, and
+# no chart repository to admit in the platform project.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: backstage
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "12"
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/gulinux86/platform-gitops
+    targetRevision: main
+    path: components/backstage
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: backstage
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # The ExternalSecret's CRD and store come from earlier waves; on a fresh cluster
+    # retry instead of leaving the sync failed.
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

@@ -7,6 +7,8 @@ metadata:
     github.com/project-slug: __OWNER__/__NAME__
     argocd/app-name: app-__NAME__
     backstage.io/kubernetes-namespace: app-__NAME__
+    # The Kubernetes plugin finds the service's objects by this label (the chart sets it).
+    backstage.io/kubernetes-label-selector: app.kubernetes.io/name=__NAME__
 spec:
   type: service
   owner: __TEAM__

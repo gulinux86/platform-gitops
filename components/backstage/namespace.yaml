@@ -1,0 +1,11 @@
+# Backstage's namespace. Platform, not a tenant: created here, not by tenants/.
+#
+# platform/platform-secrets admits it to the `aws-platform` store (platform/* in
+# Secrets Manager). A label no tenant namespace can carry — see
+# components/external-secrets/cluster-secret-store-platform.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: backstage
+  labels:
+    platform/platform-secrets: "true"
