@@ -1,0 +1,5 @@
+# payments-api (github.com/gulinux86/payments-api), onboarded by onboard-app. Values in app-gitops
+# (apps/payments-api/).
+name: payments-api
+team: platform
+gateway: true
