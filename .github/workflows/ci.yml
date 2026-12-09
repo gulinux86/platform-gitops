@@ -59,15 +59,16 @@ jobs:
       # components/karpenter/nodepool.yaml from components/karpenter/values.yaml.
       # tenants/ is a chart, whose templates are not manifests until rendered: it is
       # rendered first and validated as the output, which is what Argo CD applies.
-      # onboarding/skeleton/ is a new service's repository, not cluster manifests: its
-      # catalog-info.yaml has a kind no schema knows.
+      # onboarding/skeleton/ is a new service's repository, not cluster manifests; it
+      # and this repository's own catalog-info.yaml (Backstage) have a kind no schema
+      # knows.
       - name: Render tenants
         run: helm template tenants tenants --namespace argocd >"$RUNNER_TEMP/tenants.yaml"
 
       - name: Kubernetes and CRD schemas
         run: |
           set -euo pipefail
-          mapfile -t MANIFESTS < <(git ls-files '*.yaml' '*.yml' | grep -v -e '^tenants/' -e '^onboarding/skeleton/' | xargs grep -l -E '^kind:')
+          mapfile -t MANIFESTS < <(git ls-files '*.yaml' '*.yml' | grep -v -e '^tenants/' -e '^onboarding/skeleton/' -e '^catalog-info.yaml$' | xargs grep -l -E '^kind:')
           MANIFESTS+=("$RUNNER_TEMP/tenants.yaml")
           printf '%s\n' "${MANIFESTS[@]}"
           kubeconform -strict -summary -output text \

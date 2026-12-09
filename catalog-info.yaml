@@ -1,0 +1,12 @@
+# This repository in the platform's catalog (Backstage, GitHub discovery).
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: platform-gitops
+  description: "Everything that extends the cluster, delivered by Argo CD: components, tenants, onboard-app."
+  annotations:
+    github.com/project-slug: gulinux86/platform-gitops
+spec:
+  type: gitops
+  owner: platform
+  lifecycle: production
