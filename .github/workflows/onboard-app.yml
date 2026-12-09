@@ -28,6 +28,8 @@
 #   GITOPS_APP_CLIENT_ID    }
 #   GITOPS_APP_PRIVATE_KEY  }
 name: onboard-app
+# request_id: how Backstage's platform:github:dispatch-and-wait finds this run.
+run-name: onboard ${{ inputs.name }} ${{ inputs.request_id }}
 
 on:
   workflow_dispatch:
@@ -55,6 +57,11 @@ on:
         type: choice
         options: [public, private]
         default: public
+      request_id:
+        description: Set by Backstage to find this run; leave empty
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -204,50 +211,6 @@ jobs:
           [[ "$IMAGE" == *@sha256:* ]] || { echo "::error::unexpected image '$IMAGE'"; exit 1; }
           echo "image=$IMAGE" >>"$GITHUB_OUTPUT"
 
-      - name: Pull request helper
-        run: |
-          set -euo pipefail
-          # propose <repo> <file> <title>: the file is already written in the clone at
-          # $RUNNER_TEMP/<repo name>. Opens (or reuses) the pull request, waits for the
-          # branch protection's required checks and merges it. Already on main: nothing.
-          cat >"$RUNNER_TEMP/propose.sh" <<'SCRIPT'
-          set -euo pipefail
-          REPO="$1" FILE="$2" TITLE="$3"
-          DIR="$RUNNER_TEMP/${REPO#*/}"
-          BRANCH="onboard/$NAME"
-          cd "$DIR"
-          if git cat-file -e "origin/main:$FILE" 2>/dev/null; then
-            echo "$FILE is already on $REPO main"; exit 0
-          fi
-          git checkout -q -B "$BRANCH"
-          git add "$FILE"
-          git commit -qm "$TITLE" -m "Onboarded by $RUN_URL"
-          git push -qf origin "$BRANCH"
-          PR=$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json url -q '.[0].url')
-          if [ -z "$PR" ]; then
-            PR=$(gh pr create -R "$REPO" --head "$BRANCH" --base main --title "$TITLE" \
-              --body "$(printf 'Adds `%s` for **%s** (team `%s`).\n\nOpened by onboard-app: %s' "$FILE" "$NAME" "$TEAM" "$RUN_URL")")
-          fi
-          echo "pull request: $PR"
-          echo "- $REPO: $PR" >>"$GITHUB_STEP_SUMMARY"
-
-          WANT=$(gh api "repos/$REPO/branches/main/protection/required_status_checks" -q '.contexts | length')
-          for _ in $(seq 1 90); do
-            # Exits non-zero while checks are pending or before any is reported.
-            STATES=$(gh pr checks "$PR" -R "$REPO" --required --json bucket -q '[.[].bucket]' 2>/dev/null || true)
-            jq -e 'type == "array"' <<<"$STATES" >/dev/null 2>&1 || STATES='[]'
-            if jq -e 'any(.[]; . == "fail" or . == "cancel")' <<<"$STATES" >/dev/null; then
-              echo "::error::required checks failed: $PR"; exit 1
-            fi
-            if [ "$(jq '[.[] | select(. == "pass")] | length' <<<"$STATES")" -ge "$WANT" ]; then
-              gh pr merge "$PR" -R "$REPO" --squash --delete-branch
-              exit 0
-            fi
-            sleep 20
-          done
-          echo "::error::required checks did not finish in 30 minutes: $PR"; exit 1
-          SCRIPT
-
       - name: app-gitops — values
         env:
           IMAGE: ${{ steps.build.outputs.image }}
@@ -269,7 +232,8 @@ jobs:
           route:
             path: $ROUTE
           EOF
-          bash "$RUNNER_TEMP/propose.sh" "$OWNER/app-gitops" "apps/$NAME/values.yaml" "feat: onboard $NAME"
+          scripts/workflows/propose.sh "$RUNNER_TEMP/app-gitops" "$OWNER/app-gitops" "onboard/$NAME" \
+            "feat: onboard $NAME" "apps/$NAME/values.yaml"
 
       - name: platform-gitops — tenant
         run: |
@@ -284,7 +248,8 @@ jobs:
             echo "gateway: true"
             if [ "$SECRETS" = true ]; then echo "secrets: true"; fi
           } >"$RUNNER_TEMP/platform-gitops/$FILE"
-          bash "$RUNNER_TEMP/propose.sh" "$GITHUB_REPOSITORY" "$FILE" "feat: admit $NAME"
+          scripts/workflows/propose.sh "$RUNNER_TEMP/platform-gitops" "$GITHUB_REPOSITORY" "onboard/$NAME" \
+            "feat: admit $NAME" "$FILE"
 
       - name: Summary
         env:

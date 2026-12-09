@@ -130,6 +130,20 @@ The Namespace and Application live here, not in app-gitops, on purpose: the `app
 project cannot create a Namespace, and an Application names its own project — a
 repository that could write one could name `platform`.
 
+### Self-service changes
+
+Two more workflows, each behind a Backstage template, each a pull request merged once
+its required checks pass:
+
+| Workflow | Template | Changes |
+|---|---|---|
+| `app-resources.yml` | Ajustar recursos | `resources` and `autoscaling` in `apps/<name>/values.yaml` (app-gitops) |
+| `app-secret.yml` | Adicionar segredo | `secrets: true` in the registry, then a `secrets:` entry in the values. The value is created in Secrets Manager beforehand (`apps/<name>/<key>`), never passed as an input |
+
+All three accept a `request_id` input and put it in their run-name: that is how
+Backstage's `platform:github:dispatch-and-wait` action finds the run it started and
+follows it. Their shared pull-request logic is `scripts/workflows/propose.sh`.
+
 ## Sync waves
 
 Argo CD does not infer ordering. A CRD and an instance of it applied together is a
