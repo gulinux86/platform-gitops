@@ -21,7 +21,7 @@ metadata:
 spec:
   project: platform
   sources:
-    - repoURL: https://istio-release.storage.googleapis.com/charts
+    - repoURL: https://blob.istio.io/istio-release/charts
       chart: cni
       targetRevision: 1.30.3
       helm:
