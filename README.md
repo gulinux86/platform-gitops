@@ -20,6 +20,9 @@ secrets is an admission policy (`components/policies/tenant-secrets.yaml`): in
 `app-<name>`, an `ExternalSecret` may name only keys under `apps/<name>/`, and
 `SecretStore`s, `PushSecret`s and generators — which would act with the operator's
 credentials — are refused.
+Platform components' own secrets (Backstage) live under `platform/*`, served by a
+second store, `aws-platform`, that only namespaces labelled
+`platform/platform-secrets: "true"` may use — a label no tenant namespace can carry.
 
 **2. Nothing here creates an AWS resource.** No `type: LoadBalancer`, no
 `kind: Ingress`. A resource a controller creates from a manifest never enters
