@@ -1,15 +1,45 @@
-# The service in the platform's catalog (Backstage).
+# The service in the platform's catalog (Backstage, GitHub discovery).
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: __NAME__
+  description: "__NAME__, onboarded onto the platform by onboard-app (team __TEAM__)."
   annotations:
     github.com/project-slug: __OWNER__/__NAME__
     argocd/app-name: app-__NAME__
     backstage.io/kubernetes-namespace: app-__NAME__
     # The Kubernetes plugin finds the service's objects by this label (the chart sets it).
     backstage.io/kubernetes-label-selector: app.kubernetes.io/name=__NAME__
+    backstage.io/techdocs-ref: dir:.
+  # The local links assume the usual port-forwards: Argo CD 8080 (svc port 80),
+  # Grafana 3000, Kiali 20001.
+  links:
+    - url: http://localhost:8080/applications/argocd/app-__NAME__
+      title: Argo CD
+      icon: dashboard
+    - url: http://localhost:3000/d/85a562078cdf77779eaa1add43ccec1e/?var-namespace=app-__NAME__
+      title: Grafana — CPU e memória
+      icon: dashboard
+    - url: http://localhost:20001/kiali/console/graph/namespaces/?namespaces=app-__NAME__
+      title: Kiali — tráfego
+      icon: dashboard
+    - url: https://github.com/__OWNER__/__NAME__/actions
+      title: Pipeline (GitHub Actions)
+      icon: github
+    - url: https://github.com/__OWNER__/app-gitops/pulls?q=is%3Apr+head%3Arelease%2F__NAME__%2F
+      title: Releases (PRs no app-gitops)
+      icon: github
+    - url: https://github.com/__OWNER__/app-gitops/blob/main/apps/__NAME__/values.yaml
+      title: Como roda (values.yaml)
+      icon: github
+    - url: https://github.com/__OWNER__/platform-gitops/blob/main/tenants/registry/__NAME__.yaml
+      title: O que pode fazer (tenant)
+      icon: github
 spec:
   type: service
   owner: __TEAM__
   lifecycle: experimental
+  system: services
+  dependsOn:
+    - component:default/app-gitops
+    - component:default/ci-templates

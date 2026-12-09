@@ -1,0 +1,100 @@
+# Change a service's CPU, memory and replicas — what Backstage's "Ajustar recursos"
+# template runs. Writes apps/<name>/values.yaml in app-gitops and merges the pull
+# request once its required checks pass: the chart schema and the cluster's
+# admission policies still decide what is acceptable. Empty inputs keep the current
+# value.
+name: app-resources
+run-name: resources ${{ inputs.name }} ${{ inputs.request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Service (apps/<name>)
+        type: string
+        required: true
+      cpu:
+        description: CPU request, e.g. 100m or 1 (empty keeps it)
+        type: string
+        default: ""
+      memory:
+        description: Memory request and limit, e.g. 256Mi (empty keeps it)
+        type: string
+        default: ""
+      min_replicas:
+        description: Minimum replicas, 2 or more (empty keeps it)
+        type: string
+        default: ""
+      max_replicas:
+        description: Maximum replicas (empty keeps it)
+        type: string
+        default: ""
+      request_id:
+        description: Set by Backstage to find this run; leave empty
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-change-${{ inputs.name }}
+  cancel-in-progress: false
+
+jobs:
+  change:
+    runs-on: ubuntu-latest
+    environment: onboarding
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ secrets.ONBOARD_TOKEN }}
+      OWNER: ${{ github.repository_owner }}
+      NAME: ${{ inputs.name }}
+      CPU: ${{ inputs.cpu }}
+      MEMORY: ${{ inputs.memory }}
+      MIN: ${{ inputs.min_replicas }}
+      MAX: ${{ inputs.max_replicas }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Git identity and credentials
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git config --global user.name "app-resources"
+          git config --global user.email "app-resources@users.noreply.github.com"
+
+      - name: Validate
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$NAME" =~ ^[a-z][a-z0-9-]{0,38}[a-z0-9]$ ]] || fail "name '$NAME'"
+          [ -z "$CPU" ] || [[ "$CPU" =~ ^([0-9]+m|[0-9]+(\.[0-9]+)?)$ ]] || fail "cpu '$CPU': e.g. 100m, 0.5, 1"
+          [ -z "$MEMORY" ] || [[ "$MEMORY" =~ ^[0-9]+(Mi|Gi)$ ]] || fail "memory '$MEMORY': e.g. 256Mi, 1Gi"
+          for R in "$MIN" "$MAX"; do
+            [ -z "$R" ] || { [[ "$R" =~ ^[0-9]+$ ]] && [ "$R" -ge 2 ]; } || fail "replicas '$R': a number, 2 or more"
+          done
+          if [ -n "$MIN" ] && [ -n "$MAX" ] && [ "$MIN" -gt "$MAX" ]; then fail "min_replicas $MIN > max_replicas $MAX"; fi
+          [ -n "$CPU$MEMORY$MIN$MAX" ] || fail "nothing to change"
+
+      - name: app-gitops — values
+        run: |
+          set -euo pipefail
+          git clone -q "https://github.com/$OWNER/app-gitops.git" "$RUNNER_TEMP/app-gitops"
+          FILE="apps/$NAME/values.yaml"
+          cd "$RUNNER_TEMP/app-gitops"
+          [ -f "$FILE" ] || { echo "::error::$FILE not found: is $NAME onboarded?"; exit 1; }
+          # yq (preinstalled on the runner) keeps the file's comments and order.
+          if [ -n "$CPU" ]; then CPU="$CPU" yq -i '.resources.requests.cpu = strenv(CPU)' "$FILE"; fi
+          if [ -n "$MEMORY" ]; then
+            MEMORY="$MEMORY" yq -i '.resources.requests.memory = strenv(MEMORY) | .resources.limits.memory = strenv(MEMORY)' "$FILE"
+          fi
+          if [ -n "$MIN" ]; then MIN="$MIN" yq -i '.autoscaling.minReplicas = (strenv(MIN) | tonumber)' "$FILE"; fi
+          if [ -n "$MAX" ]; then MAX="$MAX" yq -i '.autoscaling.maxReplicas = (strenv(MAX) | tonumber)' "$FILE"; fi
+          git --no-pager diff
+          cd "$GITHUB_WORKSPACE"
+          scripts/workflows/propose.sh "$RUNNER_TEMP/app-gitops" "$OWNER/app-gitops" "resources/$NAME" \
+            "feat($NAME): resources${CPU:+ cpu=$CPU}${MEMORY:+ memory=$MEMORY}${MIN:+ min=$MIN}${MAX:+ max=$MAX}" "$FILE"

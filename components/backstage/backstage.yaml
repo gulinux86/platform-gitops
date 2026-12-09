@@ -103,6 +103,11 @@ spec:
           envFrom:
             - secretRef:
                 name: backstage
+            # Optional: until eks-terraform has created the account the pod still
+            # starts; the Argo CD cards then show an error, nothing else does.
+            - secretRef:
+                name: backstage-argocd
+                optional: true
           readinessProbe:
             httpGet:
               path: /.backstage/health/v1/readiness
