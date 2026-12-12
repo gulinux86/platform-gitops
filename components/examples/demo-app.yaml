@@ -108,5 +108,8 @@ spec:
   selector:
     app: demo
   ports:
-    - port: 80
+    # Istio reads the protocol from the port name (<protocol>[-suffix]); unnamed,
+    # Kiali flags the Service (KIA0601). Same name the service chart uses.
+    - name: http
+      port: 80
       targetPort: 8080 # the service keeps port 80; only the container moved
