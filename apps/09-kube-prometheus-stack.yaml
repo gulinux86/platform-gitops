@@ -32,6 +32,12 @@ spec:
     - repoURL: https://github.com/gulinux86/platform-gitops
       targetRevision: main
       ref: values
+    # Grafana's admin password and Kiali's signing key, generated once in the
+    # cluster (sync wave -1, ahead of the chart). Without them both charts invent new
+    # ones on every render and restart their pods on every commit here.
+    - repoURL: https://github.com/gulinux86/platform-gitops
+      targetRevision: main
+      path: components/observability/credentials
 
   destination:
     server: https://kubernetes.default.svc

@@ -12,6 +12,13 @@ auth:
   # This is exactly the assumption to revisit if Kiali is ever exposed.
   strategy: anonymous
 
+# The key Kiali signs its session tokens with, read from a Secret generated once in
+# the cluster (components/observability/credentials); the chart mounts it. Left
+# empty, the chart writes randAlphaNum 32 into the ConfigMap on every render, so each
+# new commit of this repository changed the config checksum and restarted Kiali.
+login_token:
+  signing_key: "secret:kiali-signing-key:key"
+
 deployment:
   view_only_mode: true          # it reads the mesh; changes to it come from Git
   ingress:
