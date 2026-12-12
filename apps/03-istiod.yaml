@@ -16,6 +16,10 @@ metadata:
   # VPC. With the finalizer, deleting the root actually deletes what each child owns.
   finalizers:
     - resources-finalizer.argocd.argoproj.io
+  # Backstage finds this repository's Applications by it (catalog-info.yaml,
+  # argocd/app-selector).
+  labels:
+    platform/repo: platform-gitops
   annotations:
     argocd.argoproj.io/sync-wave: "3"
 spec:

@@ -7,6 +7,8 @@ metadata:
   annotations:
     github.com/project-slug: gulinux86/platform-gitops
     backstage.io/techdocs-ref: dir:.
+    # The Argo CD tab: every Application under apps/ carries this label.
+    argocd/app-selector: platform/repo=platform-gitops
   links:
     - url: https://github.com/gulinux86/platform-gitops/actions
       title: GitHub Actions
