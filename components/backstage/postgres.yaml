@@ -65,12 +65,16 @@ spec:
               command: ["pg_isready", "-U", "backstage"]
             initialDelaySeconds: 30
             periodSeconds: 10
+          # 512Mi limit: shared_buffers alone is 128MB, and with ~20 connections over
+          # 15 databases (catalog, search, Tech Insights…) a peak at Backstage's
+          # start-up or a fact collection went past 256Mi — the pod was OOMKilled
+          # twice, and Backstage failed every catalog call meanwhile. ~100Mi at rest.
           resources:
             requests:
               cpu: 100m
               memory: 256Mi
             limits:
-              memory: 256Mi
+              memory: 512Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
