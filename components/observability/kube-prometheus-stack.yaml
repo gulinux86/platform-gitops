@@ -157,6 +157,14 @@ prometheus:
         ambient.istio.io/bypass-inbound-capture: "true"
 
 grafana:
+  # The admin credentials from a Secret generated once in the cluster
+  # (components/observability/credentials). Left to the chart, the password is
+  # randAlphaNum on every render: each new commit of this repository changed it,
+  # changed the pod's checksum/secret annotation and restarted Grafana.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
   # Pinned off the chart's default image, which does not work.
   #
   # Chart 90.0.0 points at `grafana:13.2.1-distroless`, and that variant ships
