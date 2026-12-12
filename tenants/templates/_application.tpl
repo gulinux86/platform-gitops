@@ -20,6 +20,10 @@ kind: Application
 metadata:
   name: {{ .app }}
   namespace: argocd
+  # Backstage lists app-gitops' Applications by it (its catalog-info.yaml,
+  # argocd/app-selector); each service also names its own by argocd/app-name.
+  labels:
+    platform/repo: app-gitops
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
