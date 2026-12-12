@@ -429,6 +429,16 @@ A tenant (`scripts/ci/check_tenants.py`) must have:
 The daily run is for app-gitops moving or deleting a file a tenant here still names:
 nothing in this repository changes when that happens.
 
+### Pull requests that arrive on their own
+
+| Branch | Opened by | What it changes | Merge |
+|---|---|---|---|
+| `release/backstage/<tag>` | backstage's `release.yml` (`promote` job), as the `gulinux86-service-release` App, after each merge there | the Backstage image in `components/backstage/backstage.yaml` | by hand, after review; older ones are closed when a newer one opens |
+| tenant and secrets changes | `onboard-app`, `app-secret` (Backstage templates) | `tenants/registry/<name>.yaml` | merged by the workflow once the required checks pass |
+
+They come from an App or a token rather than `GITHUB_TOKEN` so that this CI runs on
+them like on any other pull request. The App must stay installed on this repository.
+
 Locally (helm, PyYAML and a clone of app-gitops):
 
 ```bash
