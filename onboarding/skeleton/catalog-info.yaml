@@ -8,6 +8,9 @@ metadata:
     github.com/project-slug: __OWNER__/__NAME__
     argocd/app-name: app-__NAME__
     backstage.io/kubernetes-namespace: app-__NAME__
+    # The Kiali tab: this namespace's mesh graph (kiali.* in Backstage's config).
+    kiali.io/provider: default
+    kiali.io/namespace: app-__NAME__
     # The Kubernetes plugin finds the service's objects by this label (the chart sets it).
     backstage.io/kubernetes-label-selector: app.kubernetes.io/name=__NAME__
     backstage.io/techdocs-ref: dir:.
