@@ -1,5 +1,7 @@
 # platform-gitops
 
+[Português](README.pt.md) · English
+
 Everything that **extends the cluster**, delivered by Argo CD. Applications and
 microservices live in a separate repository with different privileges — see
 [Boundary](#boundary).

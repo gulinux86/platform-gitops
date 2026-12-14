@@ -1,5 +1,7 @@
 # __NAME__
 
+[Português](README.pt.md) · English
+
 Created by the platform's `onboard-app` (platform-gitops) from its service skeleton.
 Owned by `__TEAM__`.
 
