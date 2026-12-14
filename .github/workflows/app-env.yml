@@ -1,0 +1,118 @@
+# Set or remove a plain environment variable of a service — what Backstage's
+# "Variável de ambiente" template runs. One `env:` entry in apps/<name>/values.yaml
+# (app-gitops), as a pull request merged once its required checks pass.
+#
+# Plain configuration only: the value lands in Git. A secret goes through
+# app-secret instead, and this workflow refuses a name the service already reads
+# from Secrets Manager — two sources for one variable would leave the winner to
+# Kubernetes' ordering rules.
+name: app-env
+run-name: env ${{ inputs.name }} ${{ inputs.request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Service (apps/<name>)
+        type: string
+        required: true
+      action:
+        description: set adds or changes the variable; remove deletes it
+        type: choice
+        options: [set, remove]
+        default: set
+      variable:
+        description: Environment variable, e.g. LOG_LEVEL
+        type: string
+        required: true
+      value:
+        description: Its value (ignored by remove). Lands in Git — no secrets
+        type: string
+        default: ""
+      request_id:
+        description: Set by Backstage to find this run; leave empty
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-change-${{ inputs.name }}
+  cancel-in-progress: false
+
+jobs:
+  change:
+    runs-on: ubuntu-latest
+    environment: onboarding
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ secrets.ONBOARD_TOKEN }}
+      OWNER: ${{ github.repository_owner }}
+      NAME: ${{ inputs.name }}
+      ACTION: ${{ inputs.action }}
+      VAR: ${{ inputs.variable }}
+      VALUE: ${{ inputs.value }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Git identity and credentials
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git config --global user.name "app-env"
+          git config --global user.email "app-env@users.noreply.github.com"
+
+      - name: Validate
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$NAME" =~ ^[a-z][a-z0-9-]{0,38}[a-z0-9]$ ]] || fail "name '$NAME'"
+          [[ "$VAR" =~ ^[A-Za-z_][A-Za-z0-9_]{0,127}$ ]] || fail "variable '$VAR': letters, digits and underscores, not starting with a digit"
+          case "$ACTION" in
+            set) [ "${#VALUE}" -le 4096 ] || fail "value: 4096 characters at most" ;;
+            remove) ;;
+            *) fail "action '$ACTION': set or remove" ;;
+          esac
+
+      - name: app-gitops — values
+        run: |
+          set -euo pipefail
+          git clone -q "https://github.com/$OWNER/app-gitops.git" "$RUNNER_TEMP/app-gitops"
+          FILE="apps/$NAME/values.yaml"
+          cd "$RUNNER_TEMP/app-gitops"
+          [ -f "$FILE" ] || { echo "::error::$FILE not found: is $NAME onboarded?"; exit 1; }
+          if VAR="$VAR" yq -e '(.secrets // [])[] | select(.env == strenv(VAR))' "$FILE" >/dev/null 2>&1; then
+            echo "::error::$VAR already comes from Secrets Manager (secrets: in $FILE); remove it there first"
+            exit 1
+          fi
+          if [ "$ACTION" = set ]; then
+            # Replaces an entry for the same variable rather than adding a second one
+            # (the same expression app-secret uses for secrets:).
+            VAR="$VAR" VALUE="$VALUE" yq -i \
+              '.env = ((.env // []) | map(select(.name != strenv(VAR)))) + [{"name": strenv(VAR), "value": strenv(VALUE)}]' \
+              "$FILE"
+            TITLE="feat($NAME): env $VAR"
+          else
+            VAR="$VAR" yq -e '(.env // [])[] | select(.name == strenv(VAR))' "$FILE" >/dev/null 2>&1 \
+              || { echo "::error::$VAR is not set in $FILE"; exit 1; }
+            VAR="$VAR" yq -i '.env = ((.env // []) | map(select(.name != strenv(VAR))))' "$FILE"
+            if [ "$(yq '.env | length' "$FILE")" = 0 ]; then yq -i 'del(.env)' "$FILE"; fi
+            TITLE="feat($NAME): remove env $VAR"
+          fi
+          git --no-pager diff
+          cd "$GITHUB_WORKSPACE"
+          scripts/workflows/propose.sh "$RUNNER_TEMP/app-gitops" "$OWNER/app-gitops" "env/$NAME" "$TITLE" "$FILE"
+
+      - name: Summary
+        run: |
+          if [ "$ACTION" = set ]; then WHAT="set"; else WHAT="removed"; fi
+          cat >>"$GITHUB_STEP_SUMMARY" <<EOF
+
+          ### $NAME: \`$VAR\` $WHAT
+
+          Argo CD rolls the pods with the new environment on its next sync.
+          EOF

@@ -132,15 +132,19 @@ repository that could write one could name `platform`.
 
 ### Self-service changes
 
-Two more workflows, each behind a Backstage template, each a pull request merged once
+More workflows, each behind a Backstage template, each a pull request merged once
 its required checks pass:
 
 | Workflow | Template | Changes |
 |---|---|---|
 | `app-resources.yml` | Ajustar recursos | `resources` and `autoscaling` in `apps/<name>/values.yaml` (app-gitops) |
 | `app-secret.yml` | Adicionar segredo | `secrets: true` in the registry, then a `secrets:` entry in the values. The value is created in Secrets Manager beforehand (`apps/<name>/<key>`), never passed as an input |
+| `app-env.yml` | Variável de ambiente | one `env:` entry in the values, set or removed. Plain configuration — the value is in Git; a name already under `secrets:` is refused |
+| `app-rollback.yml` | Voltar versão | `image:` in the values, back to an image the file pinned before (its Git history). Holds until the service's next release |
+| `app-route.yml` | Rotas e health checks | `route.path`, `route.additionalPaths`, `port`, `readiness`, `liveness`. A path another service routes is refused |
+| `offboard-app.yml` | Remover serviço | the reverse of `onboard-app`: the tenant here, then `apps/<name>/` in app-gitops, then the repository archived (default), deleted or kept. ECR images and Secrets Manager values stay |
 
-All three accept a `request_id` input and put it in their run-name: that is how
+All of them accept a `request_id` input and put it in their run-name: that is how
 Backstage's `platform:github:dispatch-and-wait` action finds the run it started and
 follows it. Their shared pull-request logic is `scripts/workflows/propose.sh`.
 
@@ -434,7 +438,7 @@ nothing in this repository changes when that happens.
 | Branch | Opened by | What it changes | Merge |
 |---|---|---|---|
 | `release/backstage/<tag>` | backstage's `release.yml` (`promote` job), as the `gulinux86-service-release` App, after each merge there | the Backstage image in `components/backstage/backstage.yaml` | by hand, after review; older ones are closed when a newer one opens |
-| tenant and secrets changes | `onboard-app`, `app-secret` (Backstage templates) | `tenants/registry/<name>.yaml` | merged by the workflow once the required checks pass |
+| tenant and secrets changes | `onboard-app`, `app-secret`, `offboard-app` (Backstage templates) | `tenants/registry/<name>.yaml` | merged by the workflow once the required checks pass |
 
 They come from an App or a token rather than `GITHUB_TOKEN` so that this CI runs on
 them like on any other pull request. The App must stay installed on this repository.

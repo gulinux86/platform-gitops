@@ -1,0 +1,189 @@
+# Change how a service is reached and how its health is checked — what Backstage's
+# "Rotas e health checks" template runs. In apps/<name>/values.yaml (app-gitops),
+# as a pull request merged once its required checks pass:
+#
+#   route.path             the main path, changed in place
+#   route.additionalPaths  more paths to the same service, added or removed
+#   port                   the container port the Service and the probes target
+#   readiness / liveness   probe paths and timing
+#
+# Probes belong to the pod, not to a path: every path reaches the same container,
+# and the same readiness decides whether it gets traffic.
+#
+# A path another service already routes is refused here, before the pull request;
+# app-gitops' CI checks the rendered routes again.
+name: app-route
+run-name: route ${{ inputs.name }} ${{ inputs.request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Service (apps/<name>)
+        type: string
+        required: true
+      path:
+        description: New main path, e.g. /orders (empty keeps it)
+        type: string
+        default: ""
+      add_paths:
+        description: Paths to add, separated by spaces or commas, e.g. /orders-v2 /legacy/orders
+        type: string
+        default: ""
+      remove_paths:
+        description: Additional paths to remove, separated by spaces or commas
+        type: string
+        default: ""
+      port:
+        description: Container port (empty keeps it)
+        type: string
+        default: ""
+      readiness_path:
+        description: Readiness probe path, e.g. /readyz (empty keeps it)
+        type: string
+        default: ""
+      readiness_initial_delay:
+        description: Seconds before the first readiness probe (empty keeps it; the platform default is 25)
+        type: string
+        default: ""
+      liveness_path:
+        description: Liveness probe path, e.g. /healthz (empty keeps it)
+        type: string
+        default: ""
+      request_id:
+        description: Set by Backstage to find this run; leave empty
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-change-${{ inputs.name }}
+  cancel-in-progress: false
+
+jobs:
+  change:
+    runs-on: ubuntu-latest
+    environment: onboarding
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ secrets.ONBOARD_TOKEN }}
+      OWNER: ${{ github.repository_owner }}
+      NAME: ${{ inputs.name }}
+      MAIN_PATH: ${{ inputs.path }}
+      ADD: ${{ inputs.add_paths }}
+      REMOVE: ${{ inputs.remove_paths }}
+      PORT: ${{ inputs.port }}
+      READY_PATH: ${{ inputs.readiness_path }}
+      READY_DELAY: ${{ inputs.readiness_initial_delay }}
+      LIVE_PATH: ${{ inputs.liveness_path }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Git identity and credentials
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git config --global user.name "app-route"
+          git config --global user.email "app-route@users.noreply.github.com"
+
+      - name: Validate
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          ROUTE_RE='^/[a-z0-9]([a-z0-9/-]*[a-z0-9])?$'
+          PROBE_RE='^/[A-Za-z0-9/_.-]*$'
+          [[ "$NAME" =~ ^[a-z][a-z0-9-]{0,38}[a-z0-9]$ ]] || fail "name '$NAME'"
+          [ -z "$MAIN_PATH" ] || [[ "$MAIN_PATH" =~ $ROUTE_RE ]] || fail "path '$MAIN_PATH': /, then lowercase letters, digits, hyphens and slashes"
+          read -ra ADDS <<<"${ADD//,/ }"
+          read -ra REMOVES <<<"${REMOVE//,/ }"
+          for P in "${ADDS[@]}" "${REMOVES[@]}"; do
+            [[ "$P" =~ $ROUTE_RE ]] || fail "path '$P': /, then lowercase letters, digits, hyphens and slashes"
+          done
+          [ -z "$PORT" ] || { [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ]; } \
+            || fail "port '$PORT': 1024-65535 (the container runs as non-root)"
+          for P in "$READY_PATH" "$LIVE_PATH"; do
+            [ -z "$P" ] || [[ "$P" =~ $PROBE_RE ]] || fail "probe path '$P'"
+          done
+          [ -z "$READY_DELAY" ] || { [[ "$READY_DELAY" =~ ^[0-9]+$ ]] && [ "$READY_DELAY" -le 300 ]; } \
+            || fail "readiness_initial_delay '$READY_DELAY': 0-300 seconds"
+          [ -n "$MAIN_PATH$ADD$REMOVE$PORT$READY_PATH$READY_DELAY$LIVE_PATH" ] || fail "nothing to change"
+          # eks-upgrade probes sim on its route (eks-terraform eks-upgrade.yml, probe-path).
+          [ "$NAME" != sim ] || [ -z "$MAIN_PATH" ] || fail "sim's main path is what eks-upgrade probes; change its probe-path first"
+
+      - name: app-gitops — values
+        id: values
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          git clone -q "https://github.com/$OWNER/app-gitops.git" "$RUNNER_TEMP/app-gitops"
+          FILE="apps/$NAME/values.yaml"
+          cd "$RUNNER_TEMP/app-gitops"
+          [ -f "$FILE" ] || fail "$FILE not found: is $NAME onboarded?"
+
+          # Every path another service's values route, main and additional.
+          CLAIMED="$RUNNER_TEMP/claimed"
+          : >"$CLAIMED"
+          while read -r F; do
+            [ "$F" = "$FILE" ] && continue
+            yq '([.route.path] + (.route.additionalPaths // [])) | .[] | select(. != null)' "$F" \
+              | sed "s|\$|\t${F}|" >>"$CLAIMED"
+          done < <(find apps -name values.yaml | sort)
+          claimed_by() { awk -F'\t' -v p="$1" '$1 == p { print $2; exit }' "$CLAIMED"; }
+
+          if [ -n "$MAIN_PATH" ]; then
+            BY=$(claimed_by "$MAIN_PATH"); [ -z "$BY" ] || fail "path $MAIN_PATH is already routed by $BY"
+            P="$MAIN_PATH" yq -i '.route.path = strenv(P)' "$FILE"
+          fi
+          read -ra ADDS <<<"${ADD//,/ }"
+          read -ra REMOVES <<<"${REMOVE//,/ }"
+          for P in "${REMOVES[@]}"; do
+            P="$P" yq -e '(.route.additionalPaths // [])[] | select(. == strenv(P))' "$FILE" >/dev/null 2>&1 \
+              || fail "$P is not an additional path of $NAME (the main path is changed, not removed)"
+            P="$P" yq -i '.route.additionalPaths = ((.route.additionalPaths // []) | map(select(. != strenv(P))))' "$FILE"
+          done
+          for P in "${ADDS[@]}"; do
+            BY=$(claimed_by "$P"); [ -z "$BY" ] || fail "path $P is already routed by $BY"
+            [ "$(yq '.route.path' "$FILE")" != "$P" ] || fail "$P is already $NAME's main path"
+            P="$P" yq -i '.route.additionalPaths = ((.route.additionalPaths // []) | map(select(. != strenv(P)))) + [strenv(P)]' "$FILE"
+          done
+          if [ "$(yq '.route.additionalPaths // [] | length' "$FILE")" = 0 ]; then
+            yq -i 'del(.route.additionalPaths)' "$FILE"
+          fi
+
+          if [ -n "$PORT" ]; then PORT="$PORT" yq -i '.port = (strenv(PORT) | tonumber)' "$FILE"; fi
+          if [ -n "$READY_PATH" ]; then P="$READY_PATH" yq -i '.readiness.path = strenv(P)' "$FILE"; fi
+          if [ -n "$READY_DELAY" ]; then
+            D="$READY_DELAY" yq -i '.readiness.initialDelaySeconds = (strenv(D) | tonumber)' "$FILE"
+          fi
+          if [ -n "$LIVE_PATH" ]; then P="$LIVE_PATH" yq -i '.liveness.path = strenv(P)' "$FILE"; fi
+
+          git --no-pager diff
+          {
+            echo "paths=$(yq '([.route.path] + (.route.additionalPaths // [])) | join(" ")' "$FILE")"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Propose
+        run: |
+          set -euo pipefail
+          scripts/workflows/propose.sh "$RUNNER_TEMP/app-gitops" "$OWNER/app-gitops" "route/$NAME" \
+            "feat($NAME): routes and health checks" "apps/$NAME/values.yaml"
+
+      - name: Summary
+        env:
+          PATHS: ${{ steps.values.outputs.paths }}
+        run: |
+          cat >>"$GITHUB_STEP_SUMMARY" <<EOF
+
+          ### $NAME: routes and health checks
+
+          Paths on the shared gateway: \`$PATHS\`
+
+          Argo CD applies it on its next sync. A probe path the application does not
+          serve keeps new pods out of the Service — the rollout stops there and the
+          running pods keep serving.
+          EOF

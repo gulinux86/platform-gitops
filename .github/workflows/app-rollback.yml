@@ -1,0 +1,146 @@
+# Roll a service back to an image it ran before — what Backstage's "Voltar versão"
+# template runs. One line, `image:` in apps/<name>/values.yaml (app-gitops), as a
+# pull request merged once its required checks pass.
+#
+# The candidates are the images that file has pinned before, read from its Git
+# history: a rollback can only go to something that already passed the release
+# pipeline's scan and ran on the platform, never to an arbitrary image.
+#
+# It holds until the service's next release: a push to its main opens the usual
+# release pull request, which moves `image:` forward again. A release pull request
+# already open when this runs would do the same once merged — the summary lists it.
+name: app-rollback
+run-name: rollback ${{ inputs.name }} ${{ inputs.request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Service (apps/<name>)
+        type: string
+        required: true
+      version:
+        description: Tag to go back to, e.g. da1fc4c7b549 (a prefix is enough). Empty — the version before the current one
+        type: string
+        default: ""
+      request_id:
+        description: Set by Backstage to find this run; leave empty
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-change-${{ inputs.name }}
+  cancel-in-progress: false
+
+jobs:
+  change:
+    runs-on: ubuntu-latest
+    environment: onboarding
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ secrets.ONBOARD_TOKEN }}
+      OWNER: ${{ github.repository_owner }}
+      NAME: ${{ inputs.name }}
+      VERSION: ${{ inputs.version }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Git identity and credentials
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git config --global user.name "app-rollback"
+          git config --global user.email "app-rollback@users.noreply.github.com"
+
+      - name: Validate
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$NAME" =~ ^[a-z][a-z0-9-]{0,38}[a-z0-9]$ ]] || fail "name '$NAME'"
+          [ -z "$VERSION" ] || [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{3,127}$ ]] \
+            || fail "version '$VERSION': an image tag (or its first characters), e.g. da1fc4c7b549"
+
+      - name: app-gitops — image
+        id: image
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          # Full history: the candidates are what this file pinned before.
+          git clone -q "https://github.com/$OWNER/app-gitops.git" "$RUNNER_TEMP/app-gitops"
+          FILE="apps/$NAME/values.yaml"
+          cd "$RUNNER_TEMP/app-gitops"
+          [ -f "$FILE" ] || fail "$FILE not found: is $NAME onboarded?"
+          CURRENT=$(yq '.image' "$FILE")
+          tag() { local t="${1%@*}"; echo "${t##*:}"; }
+
+          # Distinct images, newest first, with the date each was pinned.
+          : >"$RUNNER_TEMP/history"
+          while read -r SHA DATE; do
+            IMG=$(git show "$SHA:$FILE" 2>/dev/null | yq '.image' 2>/dev/null || true)
+            [[ "$IMG" == *@sha256:* ]] || continue
+            grep -qxF "$IMG" <(cut -f2 "$RUNNER_TEMP/history") || printf '%s\t%s\n' "$DATE" "$IMG" >>"$RUNNER_TEMP/history"
+          done < <(git log --format='%H %cs' -- "$FILE")
+
+          {
+            echo "### $NAME — versions this service has run"
+            echo
+            echo "| Pinned | Tag | |"
+            echo "|---|---|---|"
+            head -15 "$RUNNER_TEMP/history" | while IFS=$'\t' read -r DATE IMG; do
+              MARK=""; [ "$IMG" = "$CURRENT" ] && MARK="current"
+              echo "| $DATE | \`$(tag "$IMG")\` | $MARK |"
+            done
+          } >>"$GITHUB_STEP_SUMMARY"
+
+          TARGET=""
+          while IFS=$'\t' read -r _ IMG; do
+            [ "$IMG" = "$CURRENT" ] && continue
+            if [ -z "$VERSION" ] || [[ "$(tag "$IMG")" == "$VERSION"* ]]; then TARGET="$IMG"; break; fi
+          done <"$RUNNER_TEMP/history"
+          if [ -z "$TARGET" ]; then
+            if [ -n "$VERSION" ] && [[ "$(tag "$CURRENT")" == "$VERSION"* ]]; then
+              fail "$VERSION is the version running now"
+            fi
+            fail "no earlier version${VERSION:+ matching '$VERSION'} in the history of $FILE (see the run summary)"
+          fi
+
+          IMAGE="$TARGET" yq -i '.image = strenv(IMAGE)' "$FILE"
+          git --no-pager diff
+          {
+            echo "from=$(tag "$CURRENT")"
+            echo "to=$(tag "$TARGET")"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Propose
+        env:
+          FROM: ${{ steps.image.outputs.from }}
+          TO: ${{ steps.image.outputs.to }}
+        run: |
+          set -euo pipefail
+          scripts/workflows/propose.sh "$RUNNER_TEMP/app-gitops" "$OWNER/app-gitops" "rollback/$NAME" \
+            "fix($NAME): roll back $FROM -> $TO" "apps/$NAME/values.yaml"
+
+      - name: Summary
+        env:
+          FROM: ${{ steps.image.outputs.from }}
+          TO: ${{ steps.image.outputs.to }}
+        run: |
+          set -euo pipefail
+          OPEN=$(gh pr list -R "$OWNER/app-gitops" --state open --search "release($NAME) in:title" \
+            --json url -q '.[].url' || true)
+          cat >>"$GITHUB_STEP_SUMMARY" <<EOF
+
+          ### $NAME: \`$FROM\` → \`$TO\`
+
+          Argo CD rolls the pods back on its next sync. The next release of $NAME moves
+          \`image:\` forward again.
+          EOF
+          if [ -n "$OPEN" ]; then
+            printf '\n**A release pull request is open** — merging it undoes this rollback:\n\n%s\n' "$OPEN" >>"$GITHUB_STEP_SUMMARY"
+          fi
