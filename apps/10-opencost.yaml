@@ -1,0 +1,51 @@
+# OpenCost — wave 10. What the cluster costs, split by namespace, workload and label.
+#
+# The CNCF cost engine (the one Kubecost is built on): it reads requests and usage
+# from the Prometheus of wave 9 and prices each node from AWS's public price list.
+# One Deployment, no database, no Prometheus of its own — the lightest way to put a
+# number on each tenant. Backstage's "Costs" page reads its API through the
+# Backstage proxy (proxy./opencost in the backstage repository's app-config).
+#
+# A wave behind the metrics stack for the same reason as Kiali: it queries Prometheus
+# at startup and needs the ServiceMonitor CRD to exist.
+#
+# The chart repository must be in the platform AppProject's sourceRepos, which is
+# Terraform's (`platform_source_repos` in eks-terraform's workload tfvars); without
+# it the sync fails with "repo is not permitted".
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: opencost
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  # Backstage finds this repository's Applications by it (catalog-info.yaml,
+  # argocd/app-selector).
+  labels:
+    platform/repo: platform-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  project: platform
+  sources:
+    - repoURL: https://opencost.github.io/opencost-helm-chart
+      chart: opencost
+      targetRevision: 2.5.36
+      helm:
+        valueFiles:
+          - $values/components/observability/opencost.yaml
+    - repoURL: https://github.com/gulinux86/platform-gitops
+      targetRevision: main
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

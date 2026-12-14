@@ -1,0 +1,46 @@
+# OpenCost values (apps/10-opencost.yaml).
+#
+# Cost allocation only: the exporter and its API on :9003. Read from Backstage's
+# "Costs" page, or directly with
+#
+#   kubectl -n observability port-forward svc/opencost 9003
+#   curl 'localhost:9003/allocation/compute?window=today&aggregate=namespace'
+#
+# Prices come from AWS's public price list (on-demand list price; Spot is estimated,
+# since there is no Spot data feed configured). No credentials, no Cost and Usage
+# Report: the numbers are a model of the bill, not the bill — which is what this
+# environment needs, and what the Kubecost product adds on top for production.
+#
+# Windows longer than Prometheus' retention (12h, kube-prometheus-stack.yaml) come
+# back partial: the cost engine can only price what Prometheus still holds.
+opencost:
+  exporter:
+    # Shown in the API and in Backstage; one cluster, so a readable name is enough.
+    defaultClusterId: eks-hml-cluster
+    resources:
+      requests:
+        cpu: 10m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+
+  prometheus:
+    internal:
+      enabled: true
+      serviceName: kube-prometheus-stack-prometheus
+      namespaceName: observability
+      port: 9090
+
+  # OpenCost prices nodes from metrics it exports itself (node_*_hourly_cost), read
+  # back from Prometheus — without this scrape every allocation comes out $0.
+  # kube-prometheus-stack only picks up ServiceMonitors labelled with its release.
+  metrics:
+    serviceMonitor:
+      enabled: true
+      additionalLabels:
+        release: kube-prometheus-stack
+
+  # The bundled web UI is off: Backstage's Costs page is a port of the same UI, and
+  # one fewer container keeps the system nodes' memory for what they already run.
+  ui:
+    enabled: false
