@@ -107,7 +107,9 @@ jobs:
             if [ -n "$VERSION" ] && [[ "$(tag "$CURRENT")" == "$VERSION"* ]]; then
               fail "$VERSION is the version running now"
             fi
-            fail "no earlier version${VERSION:+ matching '$VERSION'} in the history of $FILE (see the run summary)"
+            MATCHING=""
+            [ -z "$VERSION" ] || MATCHING=" matching $VERSION"
+            fail "no earlier version$MATCHING in the history of $FILE (see the run summary)"
           fi
 
           IMAGE="$TARGET" yq -i '.image = strenv(IMAGE)' "$FILE"
