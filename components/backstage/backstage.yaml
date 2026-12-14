@@ -90,7 +90,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: backstage
-          image: 889384902110.dkr.ecr.us-east-1.amazonaws.com/apps/backstage:2e47e928d533@sha256:53dfe3fe437a49f4a532b77cf7e8a1c1ea38475e229b4c493d6798fcd19a9942
+          image: 889384902110.dkr.ecr.us-east-1.amazonaws.com/apps/backstage:1629e0a2b3cd@sha256:d1a47361a5546be7747356a3cd943c928d4a30099c2b0b2c37f2aca60d1fa947
           ports:
             - containerPort: 7007
           env:
