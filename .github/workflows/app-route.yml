@@ -135,6 +135,14 @@ jobs:
           done < <(find apps -name values.yaml | sort)
           claimed_by() { awk -F'\t' -v p="$1" '$1 == p { print $2; exit }' "$CLAIMED"; }
 
+          # What changed, in the pull request's title: "main route /a -> /b, add
+          # route /c, readiness /healthz (10s)" says more than "routes and health checks".
+          CHANGES=()
+          OLD_MAIN=$(yq '.route.path' "$FILE")
+          if [ -n "$MAIN_PATH" ] && [ "$MAIN_PATH" != "$OLD_MAIN" ]; then
+            CHANGES+=("main route $OLD_MAIN -> $MAIN_PATH")
+          fi
+
           if [ -n "$MAIN_PATH" ]; then
             BY=$(claimed_by "$MAIN_PATH"); [ -z "$BY" ] || fail "path $MAIN_PATH is already routed by $BY"
             P="$MAIN_PATH" yq -i '.route.path = strenv(P)' "$FILE"
@@ -162,21 +170,43 @@ jobs:
           fi
           if [ -n "$LIVE_PATH" ]; then P="$LIVE_PATH" yq -i '.liveness.path = strenv(P)' "$FILE"; fi
 
+          for P in "${ADDS[@]}"; do CHANGES+=("add route $P"); done
+          for P in "${REMOVES[@]}"; do CHANGES+=("remove route $P"); done
+          [ -z "$PORT" ] || CHANGES+=("port $PORT")
+          if [ -n "$READY_PATH" ]; then
+            CHANGES+=("readiness $READY_PATH${READY_DELAY:+ (${READY_DELAY}s)}")
+          elif [ -n "$READY_DELAY" ]; then
+            CHANGES+=("readiness delay ${READY_DELAY}s")
+          fi
+          [ -z "$LIVE_PATH" ] || CHANGES+=("liveness $LIVE_PATH")
+          JOINED=$(printf '%s, ' "${CHANGES[@]}")
+          TITLE="feat($NAME): ${JOINED%, }"
+          # Nothing listed (a main path set to itself) or past GitHub's 256-character
+          # cap (ten paths at once): the generic title.
+          if [ "${#CHANGES[@]}" -eq 0 ] || [ "${#TITLE}" -gt 200 ]; then
+            TITLE="feat($NAME): routes and health checks"
+          fi
+
           git --no-pager diff
           {
             echo "paths=$(yq '([.route.path] + (.route.additionalPaths // [])) | join(" ")' "$FILE")"
+            echo "title=$TITLE"
           } >>"$GITHUB_OUTPUT"
 
       - name: Propose
+        env:
+          TITLE: ${{ steps.values.outputs.title }}
         run: |
           set -euo pipefail
           scripts/workflows/propose.sh "$RUNNER_TEMP/app-gitops" "$OWNER/app-gitops" "route/$NAME" \
-            "feat($NAME): routes and health checks" "apps/$NAME/values.yaml"
+            "$TITLE" "apps/$NAME/values.yaml"
 
       - name: Summary
         env:
           PATHS: ${{ steps.values.outputs.paths }}
         run: |
+          # A notice, not just the summary: Backstage's task log shows the job's notices.
+          echo "::notice::$NAME on the gateway: $PATHS"
           cat >>"$GITHUB_STEP_SUMMARY" <<EOF
 
           ### $NAME: routes and health checks
