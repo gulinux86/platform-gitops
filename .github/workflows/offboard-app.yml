@@ -1,0 +1,186 @@
+# Remove an application from the platform — what Backstage's "Remover serviço"
+# template runs. The reverse of onboard-app, in the reverse order:
+#
+#   1. here       tenants/registry/<name>.yaml deleted — pull request, required
+#                 checks, merge. Argo CD's `tenants` Application prunes the
+#                 Namespace and the Application; the Application's resources
+#                 finalizer deletes what it deployed first
+#   2. app-gitops apps/<name>/ deleted — pull request, required checks, merge.
+#                 After step 1 on purpose: this repository's CI refuses a tenant
+#                 whose values file is gone
+#   3. repository <owner>/<name> archived (default), deleted, or kept. Archived or
+#                 deleted, Backstage's GitHub discovery drops it from the catalog on
+#                 its next run — it skips archived repositories
+#
+# Left in place, on purpose: the images in ECR (apps/<name>), which no CI role may
+# delete, and any apps/<name>/* secret in Secrets Manager. The summary lists both.
+#
+# Only applications onboard-app created: the repository must carry the
+# `platform-onboarded` topic, unless `repository` is `keep`. `confirm` must repeat
+# the name — the template asks for it, and a dispatch by hand needs it too.
+#
+# Re-runnable: each step skips what an earlier run already removed.
+name: offboard-app
+run-name: offboard ${{ inputs.name }} ${{ inputs.request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Application to remove (tenants/registry/<name>.yaml, apps/<name>/)
+        type: string
+        required: true
+      confirm:
+        description: The application's name again
+        type: string
+        required: true
+      repository:
+        description: What happens to github.com/<owner>/<name>
+        type: choice
+        options: [archive, delete, keep]
+        default: archive
+      request_id:
+        description: Set by Backstage to find this run; leave empty
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# The same group as onboard-app: removing an application while it is being
+# onboarded would race it.
+concurrency:
+  group: onboard-app-${{ inputs.name }}
+  cancel-in-progress: false
+
+env:
+  TOPIC: platform-onboarded
+
+jobs:
+  offboard:
+    runs-on: ubuntu-latest
+    environment: onboarding
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.ONBOARD_TOKEN }}
+      OWNER: ${{ github.repository_owner }}
+      NAME: ${{ inputs.name }}
+      CONFIRM: ${{ inputs.confirm }}
+      REPOSITORY: ${{ inputs.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Git identity and credentials
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git config --global user.name "offboard-app"
+          git config --global user.email "offboard-app@users.noreply.github.com"
+
+      - name: Validate
+        id: validate
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$NAME" =~ ^[a-z][a-z0-9-]{0,38}[a-z0-9]$ ]] || fail "name '$NAME'"
+          [ "$CONFIRM" = "$NAME" ] || fail "confirm '$CONFIRM' does not repeat the name '$NAME'"
+          case "$REPOSITORY" in archive | delete | keep) ;; *) fail "repository '$REPOSITORY'" ;; esac
+          # The platform's own reference workload: eks-upgrade probes it.
+          [ "$NAME" != sim ] || fail "sim is what eks-upgrade probes; it is not removed from here"
+
+          REPO_EXISTS=false
+          if gh repo view "$OWNER/$NAME" --json name >/dev/null 2>&1; then
+            REPO_EXISTS=true
+            if [ "$REPOSITORY" != keep ]; then
+              gh repo view "$OWNER/$NAME" --json repositoryTopics -q '.repositoryTopics[].name' | grep -qx "$TOPIC" \
+                || fail "$OWNER/$NAME was not created by onboard-app (no '$TOPIC' topic): run with repository=keep, and archive it by hand if you mean to"
+            fi
+          fi
+
+          git clone -q --depth 1 "https://github.com/$OWNER/app-gitops.git" "$RUNNER_TEMP/app-gitops"
+          TENANT=false; VALUES=false
+          [ ! -e "tenants/registry/$NAME.yaml" ] || TENANT=true
+          [ ! -e "$RUNNER_TEMP/app-gitops/apps/$NAME" ] || VALUES=true
+          if [ "$TENANT$VALUES" = falsefalse ] && { [ "$REPO_EXISTS" = false ] || [ "$REPOSITORY" = keep ]; }; then
+            fail "$NAME is not on the platform: no tenant, no apps/$NAME, nothing to do to the repository"
+          fi
+          {
+            echo "repo_exists=$REPO_EXISTS"
+            echo "tenant=$TENANT"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: platform-gitops — tenant
+        if: steps.validate.outputs.tenant == 'true'
+        run: |
+          set -euo pipefail
+          git clone -q "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/platform-gitops"
+          FILE="tenants/registry/$NAME.yaml"
+          # A plain rm: propose.sh stages it with `git add`, which records a deletion
+          # for a tracked path but finds nothing to add once `git rm` has unstaged it.
+          rm "$RUNNER_TEMP/platform-gitops/$FILE"
+          scripts/workflows/propose.sh "$RUNNER_TEMP/platform-gitops" "$GITHUB_REPOSITORY" "offboard/$NAME" \
+            "feat: remove $NAME" "$FILE"
+
+      - name: app-gitops — values
+        run: |
+          set -euo pipefail
+          # Fresh: main may have moved since the check above.
+          rm -rf "$RUNNER_TEMP/app-gitops"
+          git clone -q "https://github.com/$OWNER/app-gitops.git" "$RUNNER_TEMP/app-gitops"
+          if [ ! -e "$RUNNER_TEMP/app-gitops/apps/$NAME" ]; then
+            echo "apps/$NAME is already gone"
+            exit 0
+          fi
+          rm -r "$RUNNER_TEMP/app-gitops/apps/$NAME"
+          scripts/workflows/propose.sh "$RUNNER_TEMP/app-gitops" "$OWNER/app-gitops" "offboard/$NAME" \
+            "feat: remove $NAME" "apps/$NAME"
+
+      - name: Repository
+        if: steps.validate.outputs.repo_exists == 'true' && inputs.repository != 'keep'
+        run: |
+          set -euo pipefail
+          if [ "$REPOSITORY" = delete ]; then
+            gh repo delete "$OWNER/$NAME" --yes \
+              || { echo "::error::could not delete $OWNER/$NAME — ONBOARD_TOKEN needs Administration: write on it (or archive instead)"; exit 1; }
+          elif [ "$(gh repo view "$OWNER/$NAME" --json isArchived -q .isArchived)" = true ]; then
+            echo "$OWNER/$NAME is already archived"
+          else
+            gh repo archive "$OWNER/$NAME" --yes
+          fi
+
+      - name: Summary
+        run: |
+          case "$REPOSITORY" in
+            archive) REPO_LINE="archived (read-only; unarchive in its Settings to bring it back)" ;;
+            delete) REPO_LINE="deleted" ;;
+            keep) REPO_LINE="kept as it was — it stays in Backstage's catalog until archived or its catalog-info.yaml is removed" ;;
+          esac
+          cat >>"$GITHUB_STEP_SUMMARY" <<EOF
+
+          ### $NAME removed
+
+          | | |
+          |---|---|
+          | Tenant (namespace \`app-$NAME\`, Application) | removed — Argo CD prunes them on its next sync |
+          | \`apps/$NAME/\` in app-gitops | removed |
+          | Repository | $REPO_LINE |
+          | Images in ECR \`apps/$NAME\` | **left** — no CI role may delete images |
+          | Secrets Manager \`apps/$NAME/*\` | **left** — delete by hand if there are any |
+
+          From inside the VPC, to see it gone:
+
+          \`\`\`bash
+          kubectl get application app-$NAME -n argocd
+          kubectl get namespace app-$NAME
+          \`\`\`
+
+          Left behind, by hand when wanted:
+
+          \`\`\`bash
+          aws ecr delete-repository --repository-name apps/$NAME --force
+          aws secretsmanager list-secrets --filter Key=name,Values=apps/$NAME/
+          \`\`\`
+          EOF

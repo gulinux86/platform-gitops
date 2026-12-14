@@ -130,9 +130,16 @@ jobs:
             [ ! -e "tenants/registry/$NAME.yaml" ] || fail "tenants/registry/$NAME.yaml already exists"
             [ ! -e "$RUNNER_TEMP/app-gitops/apps/$NAME" ] || fail "apps/$NAME already exists in app-gitops"
           fi
-          # Another application's route. Two HTTPRoutes on one path would split its
-          # traffic between them.
-          CLAIMED=$(grep -rlxF --include=values.yaml "  path: $ROUTE" "$RUNNER_TEMP/app-gitops/apps" | grep -v "/apps/$NAME/" || true)
+          # Another application's route, main or additional. Two HTTPRoutes on one
+          # path would split its traffic between them.
+          CLAIMED=""
+          while read -r F; do
+            case "$F" in */apps/"$NAME"/*) continue ;; esac
+            if yq '([.route.path] + (.route.additionalPaths // [])) | .[] | select(. != null)' "$F" | grep -qxF "$ROUTE"; then
+              CLAIMED="$F"
+              break
+            fi
+          done < <(find "$RUNNER_TEMP/app-gitops/apps" -name values.yaml | sort)
           [ -z "$CLAIMED" ] || fail "path $ROUTE is already routed by ${CLAIMED#"$RUNNER_TEMP/app-gitops/"}"
 
           {
