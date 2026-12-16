@@ -9,6 +9,8 @@ ficam num repositório separado, com privilégios diferentes — veja
 O próprio cluster, o Argo CD e a infraestrutura do lado da AWS vêm do
 [`eks-terraform`](https://github.com/gulinux86/eks-terraform).
 
+Como os pipelines de todos os repositórios se encaixam, com diagramas: [Pipelines](PIPELINES.pt.md).
+
 ## Três regras
 
 **1. Nada de `kind: Secret` neste repositório.** O `data` de um Secret é base64, não

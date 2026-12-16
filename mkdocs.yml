@@ -9,3 +9,11 @@ not_in_nav: |
 plugins:
   - techdocs-core
   - same-dir
+# ```mermaid blocks become <pre class="mermaid">, which Backstage's Mermaid addon
+# draws; without the fence they are highlighted as plain text.
+markdown_extensions:
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
