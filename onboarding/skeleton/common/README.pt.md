@@ -3,7 +3,7 @@
 Português · [English](README.md)
 
 Criado pelo `onboard-app` da plataforma (platform-gitops) a partir do skeleton de
-serviço. Time dono: `__TEAM__`.
+serviço __LANGUAGE_TITLE__. Time dono: `__TEAM__`.
 
 ```
 push na main ─▶ ci-templates service-release: build ▶ test ▶ scan ▶ push para o ECR apps/__NAME__
@@ -40,3 +40,7 @@ push na main ─▶ ci-templates service-release: build ▶ test ▶ scan ▶ pu
 docker build -t __NAME__ . && docker run --rm -p 8080:8080 __NAME__
 curl localhost:8080/
 ```
+
+O build roda os testes: um teste falhando faz o release falhar antes de qualquer push.
+
+__LOCAL_PT__

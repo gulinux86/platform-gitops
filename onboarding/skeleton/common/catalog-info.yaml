@@ -4,6 +4,8 @@ kind: Component
 metadata:
   name: __NAME__
   description: "__NAME__, integrado à plataforma pelo onboard-app (time __TEAM__) · __NAME__, onboarded onto the platform by onboard-app (team __TEAM__)."
+  # The service's language, from the skeleton it started from: filterable in the catalog.
+  tags: [__LANGUAGE__]
   annotations:
     github.com/project-slug: __OWNER__/__NAME__
     argocd/app-name: app-__NAME__

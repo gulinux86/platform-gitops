@@ -1,0 +1,6 @@
+.git
+.github
+*.md
+mkdocs.yml
+catalog-info.yaml
+node_modules

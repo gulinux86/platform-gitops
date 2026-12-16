@@ -6,6 +6,10 @@ docs_dir: .
 # and Backstage opens them when the portal is in Portuguese; not from the nav.
 not_in_nav: |
   *.pt.md
+# A skeleton's README fragments are spliced into the new service's README by
+# onboard-app; on their own they are not pages.
+exclude_docs: |
+  onboarding/skeleton/*/_readme.*.md
 plugins:
   - techdocs-core
   - same-dir
