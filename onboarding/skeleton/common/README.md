@@ -2,8 +2,8 @@
 
 [Português](README.pt.md) · English
 
-Created by the platform's `onboard-app` (platform-gitops) from its service skeleton.
-Owned by `__TEAM__`.
+Created by the platform's `onboard-app` (platform-gitops) from its __LANGUAGE_TITLE__
+service skeleton. Owned by `__TEAM__`.
 
 ```
 push to main ─▶ ci-templates service-release: build ▶ test ▶ scan ▶ push to ECR apps/__NAME__
@@ -39,3 +39,7 @@ push to main ─▶ ci-templates service-release: build ▶ test ▶ scan ▶ pu
 docker build -t __NAME__ . && docker run --rm -p 8080:8080 __NAME__
 curl localhost:8080/
 ```
+
+The build runs the tests: a failing test fails the release before anything is pushed.
+
+__LOCAL_EN__

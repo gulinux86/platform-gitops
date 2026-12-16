@@ -59,7 +59,7 @@ um ClusterRoleBinding ou sair do próprio namespace. O Argo CD recusa antes de a
 apps/          uma Application por componente — o "onde e em que ordem"
 components/    valores de charts e manifestos — o "o quê"
 tenants/       um chart que admite aplicações — veja Onboarding de uma aplicação
-onboarding/    o skeleton de onde parte o repositório de um serviço novo (onboard-app)
+onboarding/    os skeletons de onde parte o repositório de um serviço novo (onboard-app)
 ```
 
 Separá-los faz com que mudar a versão de um chart toque um arquivo e nunca a
@@ -86,11 +86,17 @@ Referência: [`hello-api`](https://github.com/gulinux86/hello-api)
 
 ### Automatizado: `onboard-app`
 
-`.github/workflows/onboard-app.yml` faz tudo isso a partir de quatro inputs — nome,
-time, rota (padrão `/<name>`), segredos — e é o que o Backstage chama:
+`.github/workflows/onboard-app.yml` faz tudo isso a partir de cinco inputs — nome,
+time, linguagem, rota (padrão `/<name>`), segredos — e é o que o Backstage chama:
 
-1. cria `<owner>/<name>` a partir de `onboarding/skeleton/` (o hello-api,
-   parametrizado) e define os segredos de release dele;
+1. cria `<owner>/<name>` a partir de `onboarding/skeleton/` e define os segredos de
+   release dele. `common/` (entrada no catálogo, docs, workflow de release) mais o
+   código de uma linguagem: `go/` (o hello-api, parametrizado), `python/` (FastAPI)
+   ou `node/` (Express). Todos seguem o mesmo contrato — porta 8080, `/healthz`,
+   `/readyz` passando a 503 ao desligar, SIGTERM gracioso, usuário não-root numérico,
+   root filesystem read-only, testes rodados pelo build da imagem, imagens base
+   fixadas por digest. Python e Node.js recebem 128Mi de memória nos values; Go fica
+   com os 64Mi do chart;
 2. o push dispara o primeiro release: build, scan, push para o ECR. Como ainda não
    houve onboarding, o `service-release` para aí e deixa a imagem como artefato;
 3. abre `apps/<name>/values.yaml` no app-gitops com essa imagem, espera os checks

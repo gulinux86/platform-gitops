@@ -2,7 +2,9 @@
 # "Novo serviço" template will call:
 #
 #   1. validate   the name, team and route; nothing else already claims them
-#   2. repository <owner>/<name> from onboarding/skeleton/, with its release secrets
+#   2. repository <owner>/<name> from onboarding/skeleton/: common/ (catalog, docs,
+#                 release workflow) plus the chosen language's code — go/, python/
+#                 (FastAPI) or node/ (Express) — with its release secrets
 #   3. build      the push starts its release workflow (ci-templates service-release):
 #                 build, scan, push to ECR apps/<name>. Not onboarded yet, so it ends
 #                 there and leaves the image as the artifact `release-image`
@@ -48,6 +50,11 @@ on:
         type: string
         required: false
         default: ""
+      language:
+        description: Language of the service's skeleton
+        type: choice
+        options: [go, python, node]
+        default: go
       secrets:
         description: May read apps/<name>/* in Secrets Manager
         type: boolean
@@ -86,6 +93,7 @@ jobs:
       NAME: ${{ inputs.name }}
       TEAM: ${{ inputs.team }}
       ROUTE: ${{ inputs.path }}
+      LANGUAGE: ${{ inputs.language }}
       SECRETS: ${{ inputs.secrets }}
       VISIBILITY: ${{ inputs.visibility }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -114,6 +122,15 @@ jobs:
           [[ "$TEAM" =~ $NAME_RE ]] || fail "team '$TEAM': lowercase letters, digits and hyphens"
           ROUTE="${ROUTE:-/$NAME}"
           [[ "$ROUTE" =~ ^/[a-z0-9]([a-z0-9/-]*[a-z0-9])?$ ]] || fail "path '$ROUTE': /, then lowercase letters, digits, hyphens and slashes"
+          # The catalog tag, the README's wording, and the memory the runtime needs:
+          # Go fits the chart's 64Mi default; Python and Node.js idle at 25-35Mi and
+          # get headroom for load.
+          case "$LANGUAGE" in
+            go)     TAG=go;     TITLE=Go;                   MEMORY="" ;;
+            python) TAG=python; TITLE="Python (FastAPI)";   MEMORY=128Mi ;;
+            node)   TAG=nodejs; TITLE="Node.js (Express)";  MEMORY=128Mi ;;
+            *) fail "language '$LANGUAGE': go, python or node" ;;
+          esac
 
           # Ours when the repository carries the topic: resume. Anything else holding
           # the name is someone else's.
@@ -145,6 +162,9 @@ jobs:
           {
             echo "route=$ROUTE"
             echo "resume=$RESUME"
+            echo "tag=$TAG"
+            echo "title=$TITLE"
+            echo "memory=$MEMORY"
           } >>"$GITHUB_OUTPUT"
 
       - name: Repository
@@ -175,21 +195,31 @@ jobs:
         id: push
         env:
           ROUTE: ${{ steps.validate.outputs.route }}
+          TAG: ${{ steps.validate.outputs.tag }}
+          TITLE: ${{ steps.validate.outputs.title }}
         run: |
           set -euo pipefail
           if ! SHA=$(gh api "repos/$OWNER/$NAME/commits/main" -q .sha 2>/dev/null); then
             SRC="$RUNNER_TEMP/src"
-            cp -r onboarding/skeleton "$SRC"
+            # common/ first, the language over it; the dotfiles (.github, .gitignore)
+            # come along with the trailing /.
+            mkdir -p "$SRC"
+            cp -r onboarding/skeleton/common/. onboarding/skeleton/"$LANGUAGE"/. "$SRC"
+            # The language's part of each README, then the fragments go.
+            sed -i -e "/^__LOCAL_EN__\$/{r $SRC/_readme.en.md" -e 'd}' "$SRC/README.md"
+            sed -i -e "/^__LOCAL_PT__\$/{r $SRC/_readme.pt.md" -e 'd}' "$SRC/README.pt.md"
+            rm "$SRC/_readme.en.md" "$SRC/_readme.pt.md"
             # Values are validated above: none can hold the | delimiter.
             find "$SRC" -type f -exec sed -i \
               -e "s|__NAME__|$NAME|g" -e "s|__OWNER__|$OWNER|g" -e "s|__TEAM__|$TEAM|g" \
-              -e "s|__PATH__|$ROUTE|g" -e "s|__CI_TEMPLATES_REF__|$CI_TEMPLATES_REF|g" {} +
+              -e "s|__PATH__|$ROUTE|g" -e "s|__CI_TEMPLATES_REF__|$CI_TEMPLATES_REF|g" \
+              -e "s|__LANGUAGE__|$TAG|g" -e "s|__LANGUAGE_TITLE__|$TITLE|g" {} +
             if grep -rn '__[A-Z_]*__' "$SRC"; then
               echo "::error::placeholders left in the skeleton"; exit 1
             fi
             git -C "$SRC" init -q -b main
             git -C "$SRC" add -A
-            git -C "$SRC" commit -qm "feat: $NAME, from the platform's service skeleton" -m "Onboarded by $RUN_URL"
+            git -C "$SRC" commit -qm "feat: $NAME, from the platform's $TITLE service skeleton" -m "Onboarded by $RUN_URL"
             git -C "$SRC" push -q "https://github.com/$OWNER/$NAME.git" main
             SHA=$(git -C "$SRC" rev-parse HEAD)
           fi
@@ -222,6 +252,7 @@ jobs:
         env:
           IMAGE: ${{ steps.build.outputs.image }}
           ROUTE: ${{ steps.validate.outputs.route }}
+          MEMORY: ${{ steps.validate.outputs.memory }}
         run: |
           set -euo pipefail
           # Fresh: main has likely moved during the build.
@@ -239,6 +270,17 @@ jobs:
           route:
             path: $ROUTE
           EOF
+          if [ -n "$MEMORY" ]; then
+            cat >>"$RUNNER_TEMP/app-gitops/apps/$NAME/values.yaml" <<EOF
+
+          # The runtime's memory ($LANGUAGE): request equals limit, as the chart requires.
+          resources:
+            requests:
+              memory: $MEMORY
+            limits:
+              memory: $MEMORY
+          EOF
+          fi
           scripts/workflows/propose.sh "$RUNNER_TEMP/app-gitops" "$OWNER/app-gitops" "onboard/$NAME" \
             "feat: onboard $NAME" "apps/$NAME/values.yaml"
 
@@ -273,6 +315,7 @@ jobs:
           | Image | \`$IMAGE\` |
           | Namespace / Argo CD Application | \`app-$NAME\` |
           | Route | \`$ROUTE\` on the shared gateway |
+          | Language | $LANGUAGE |
 
           Argo CD picks the tenant up on its next refresh. From inside the VPC:
 
