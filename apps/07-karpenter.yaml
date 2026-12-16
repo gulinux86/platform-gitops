@@ -26,6 +26,14 @@ metadata:
 spec:
   project: platform
   sources:
+    # The Git source comes first on purpose. Backstage's Argo CD history card looks up
+    # the commit behind the first source of each sync; for an OCI chart that revision
+    # is an image digest, which Argo CD's revision-metadata API answers with a 500,
+    # and the card fails as a whole ("failed to fetch data"). The order means nothing
+    # to Argo CD itself.
+    - repoURL: https://github.com/gulinux86/platform-gitops
+      targetRevision: main
+      ref: values
     # OCI charts are addressed differently from the HTTP chart repositories used by
     # the Istio and cert-manager Applications: the scheme is explicit, the chart
     # name is part of the URL rather than a separate `chart:` field, and `path`
@@ -37,9 +45,6 @@ spec:
       helm:
         valueFiles:
           - $values/components/karpenter/values.yaml
-    - repoURL: https://github.com/gulinux86/platform-gitops
-      targetRevision: main
-      ref: values
 
   destination:
     server: https://kubernetes.default.svc
