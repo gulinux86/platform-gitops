@@ -9,6 +9,8 @@ microservices live in a separate repository with different privileges — see
 The cluster itself, Argo CD, and the AWS-side plumbing come from
 [`eks-terraform`](https://github.com/gulinux86/eks-terraform).
 
+How every repository's pipelines fit together, with diagrams: [Pipelines](PIPELINES.md).
+
 ## Three rules
 
 **1. No `kind: Secret` in this repository.** A Secret's `data` is base64, not
