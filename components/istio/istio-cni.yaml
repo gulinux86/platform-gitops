@@ -2,6 +2,12 @@
 # redirection that replaces the sidecar's interception.
 profile: ambient
 
+# Images from Docker Hub (docker.io/istio, the same images Istio publishes there):
+# registry.istio.io answered 403 to every anonymous pull on 2026-12-16, leaving
+# istiod, the CNI and ztunnel in ImagePullBackOff. Move back once it serves again.
+global:
+  hub: docker.io/istio
+
 cni:
   resources:
     requests:
