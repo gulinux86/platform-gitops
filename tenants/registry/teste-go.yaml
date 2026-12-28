@@ -1,5 +1,0 @@
-# teste-go (github.com/gulinux86/teste-go), onboarded by onboard-app. Values in app-gitops
-# (apps/teste-go/).
-name: teste-go
-team: platform
-gateway: true
