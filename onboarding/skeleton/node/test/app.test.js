@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createApp } from '../src/app.js';
 
 async function withServer(state, fn) {
@@ -26,4 +27,13 @@ test('endpoints', () =>
 test('not ready while shutting down', () =>
   withServer({ ready: false }, async (base) => {
     assert.equal((await fetch(`${base}/readyz`)).status, 503);
+  }));
+
+// The catalog (Backstage) shows openapi.json: what it lists must exist.
+test('openapi.json lists endpoints that answer', () =>
+  withServer({ ready: true }, async (base) => {
+    const spec = JSON.parse(await readFile(new URL('../openapi.json', import.meta.url), 'utf8'));
+    for (const [path, operations] of Object.entries(spec.paths)) {
+      if (operations.get) assert.equal((await fetch(base + path)).status, 200, `GET ${path}`);
+    }
   }));

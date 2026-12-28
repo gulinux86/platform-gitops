@@ -6,6 +6,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY src ./src
 COPY test ./test
+COPY openapi.json ./
 RUN npm test && npm prune --omit=dev
 
 # Runtime: distroless Node.js, numeric non-root user (65532) — the platform's
