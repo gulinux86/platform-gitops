@@ -86,8 +86,9 @@ Referência: [`hello-api`](https://github.com/gulinux86/hello-api)
 
 ### Automatizado: `onboard-app`
 
-`.github/workflows/onboard-app.yml` faz tudo isso a partir de cinco inputs — nome,
-time, linguagem, rota (padrão `/<name>`), segredos — e é o que o Backstage chama:
+`.github/workflows/onboard-app.yml` faz tudo isso a partir dos inputs — nome,
+time, linguagem, rota (padrão `/<name>`), CPU e memória (opcionais), segredos — e é o
+que o Backstage chama:
 
 1. cria `<owner>/<name>` a partir de `onboarding/skeleton/` e define os segredos de
    release dele. `common/` (entrada no catálogo, docs, workflow de release) mais o
@@ -95,8 +96,8 @@ time, linguagem, rota (padrão `/<name>`), segredos — e é o que o Backstage c
    ou `node/` (Express). Todos seguem o mesmo contrato — porta 8080, `/healthz`,
    `/readyz` passando a 503 ao desligar, SIGTERM gracioso, usuário não-root numérico,
    root filesystem read-only, testes rodados pelo build da imagem, imagens base
-   fixadas por digest. Python e Node.js recebem 128Mi de memória nos values; Go fica
-   com os 64Mi do chart;
+   fixadas por digest. Sem memória informada, Python e Node.js recebem 128Mi nos values
+   e Go fica com os 64Mi do chart;
 2. o push dispara o primeiro release: build, scan, push para o ECR. Como ainda não
    houve onboarding, o `service-release` para aí e deixa a imagem como artefato;
 3. abre `apps/<name>/values.yaml` no app-gitops com essa imagem, espera os checks

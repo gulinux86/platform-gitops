@@ -55,6 +55,16 @@ on:
         type: choice
         options: [go, python, node]
         default: go
+      cpu:
+        description: CPU request, e.g. 100m or 1 (empty → the chart's default)
+        type: string
+        required: false
+        default: ""
+      memory:
+        description: Memory request and limit, 64Mi or more (empty → 64Mi for Go, 128Mi for Python and Node.js)
+        type: string
+        required: false
+        default: ""
       secrets:
         description: May read apps/<name>/* in Secrets Manager
         type: boolean
@@ -94,6 +104,8 @@ jobs:
       TEAM: ${{ inputs.team }}
       ROUTE: ${{ inputs.path }}
       LANGUAGE: ${{ inputs.language }}
+      CPU: ${{ inputs.cpu }}
+      MEMORY: ${{ inputs.memory }}
       SECRETS: ${{ inputs.secrets }}
       VISIBILITY: ${{ inputs.visibility }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -122,15 +134,24 @@ jobs:
           [[ "$TEAM" =~ $NAME_RE ]] || fail "team '$TEAM': lowercase letters, digits and hyphens"
           ROUTE="${ROUTE:-/$NAME}"
           [[ "$ROUTE" =~ ^/[a-z0-9]([a-z0-9/-]*[a-z0-9])?$ ]] || fail "path '$ROUTE': /, then lowercase letters, digits, hyphens and slashes"
-          # The catalog tag, the README's wording, and the memory the runtime needs:
-          # Go fits the chart's 64Mi default; Python and Node.js idle at 25-35Mi and
-          # get headroom for load.
+          # The catalog tag, the README's wording, and the memory the runtime needs when
+          # none was asked for: Go fits the chart's 64Mi default; Python and Node.js idle
+          # at 25-35Mi and get headroom for load. Backstage's "Novo serviço" form tells
+          # these defaults to the user: change them there too.
           case "$LANGUAGE" in
-            go)     TAG=go;     TITLE=Go;                   MEMORY="" ;;
-            python) TAG=python; TITLE="Python (FastAPI)";   MEMORY=128Mi ;;
-            node)   TAG=nodejs; TITLE="Node.js (Express)";  MEMORY=128Mi ;;
+            go)     TAG=go;     TITLE=Go;                   DEFAULT_MEMORY="" ;;
+            python) TAG=python; TITLE="Python (FastAPI)";   DEFAULT_MEMORY=128Mi ;;
+            node)   TAG=nodejs; TITLE="Node.js (Express)";  DEFAULT_MEMORY=128Mi ;;
             *) fail "language '$LANGUAGE': go, python or node" ;;
           esac
+          # Never zero: the HPA scales on a percentage of the CPU request.
+          [ -z "$CPU" ] || [[ "$CPU" =~ ^([1-9][0-9]{1,4}m|[1-9][0-9]?)$ ]] || fail "cpu '$CPU': 10m or more, e.g. 100m, 500m, 1"
+          # Below 64Mi Python and Node.js would be OOM-killed under load, or at start.
+          if [ -n "$MEMORY" ]; then
+            [[ "$MEMORY" =~ ^([1-9][0-9]{0,4})(Mi|Gi)$ ]] || fail "memory '$MEMORY': e.g. 128Mi, 1Gi"
+            if [ "${BASH_REMATCH[2]}" = Mi ] && [ "${BASH_REMATCH[1]}" -lt 64 ]; then fail "memory '$MEMORY': 64Mi or more"; fi
+          fi
+          MEMORY="${MEMORY:-$DEFAULT_MEMORY}"
 
           # Ours when the repository carries the topic: resume. Anything else holding
           # the name is someone else's.
@@ -249,6 +270,7 @@ jobs:
           echo "image=$IMAGE" >>"$GITHUB_OUTPUT"
 
       - name: app-gitops — values
+        id: values
         env:
           IMAGE: ${{ steps.build.outputs.image }}
           ROUTE: ${{ steps.validate.outputs.route }}
@@ -270,17 +292,28 @@ jobs:
           route:
             path: $ROUTE
           EOF
-          if [ -n "$MEMORY" ]; then
-            cat >>"$RUNNER_TEMP/app-gitops/apps/$NAME/values.yaml" <<EOF
-
-          # The runtime's memory ($LANGUAGE): request equals limit, as the chart requires.
-          resources:
-            requests:
-              memory: $MEMORY
-            limits:
-              memory: $MEMORY
-          EOF
+          FILE="$RUNNER_TEMP/app-gitops/apps/$NAME/values.yaml"
+          if [ -n "$CPU$MEMORY" ]; then
+            {
+              echo
+              echo "# Asked for at onboarding, or what $LANGUAGE needs; what is not here is the chart's."
+              echo "# Memory: request equals limit, as the chart requires."
+              echo "resources:"
+              echo "  requests:"
+              if [ -n "$CPU" ]; then echo "    cpu: \"$CPU\""; fi
+              if [ -n "$MEMORY" ]; then
+                echo "    memory: $MEMORY"
+                echo "  limits:"
+                echo "    memory: $MEMORY"
+              fi
+            } >>"$FILE"
           fi
+          # What it runs with, chart defaults included.
+          CHART="$RUNNER_TEMP/app-gitops/charts/service/values.yaml"
+          CPU="${CPU:-$(yq '.resources.requests.cpu' "$CHART")}"
+          MEMORY="${MEMORY:-$(yq '.resources.requests.memory' "$CHART")}"
+          echo "::notice::resources: cpu $CPU (request), memory $MEMORY (request and limit)"
+          echo "resources=cpu $CPU, memory $MEMORY" >>"$GITHUB_OUTPUT"
           scripts/workflows/propose.sh "$RUNNER_TEMP/app-gitops" "$OWNER/app-gitops" "onboard/$NAME" \
             "feat: onboard $NAME" "apps/$NAME/values.yaml"
 
@@ -302,6 +335,7 @@ jobs:
 
       - name: Summary
         env:
+          RESOURCES: ${{ steps.values.outputs.resources }}
           IMAGE: ${{ steps.build.outputs.image }}
           ROUTE: ${{ steps.validate.outputs.route }}
         run: |
@@ -316,6 +350,7 @@ jobs:
           | Namespace / Argo CD Application | \`app-$NAME\` |
           | Route | \`$ROUTE\` on the shared gateway |
           | Language | $LANGUAGE |
+          | Resources, per pod | $RESOURCES |
 
           Argo CD picks the tenant up on its next refresh. From inside the VPC:
 
