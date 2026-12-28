@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from app.main import app, state
@@ -16,3 +19,9 @@ def test_endpoints():
 def test_not_ready_while_shutting_down():
     state["ready"] = False
     assert TestClient(app).get("/readyz").status_code == 503
+
+
+def test_openapi_json_is_current():
+    # The catalog (Backstage) shows openapi.json: README has the command to regenerate it.
+    committed = json.loads((Path(__file__).parent.parent / "openapi.json").read_text())
+    assert committed == app.openapi(), "openapi.json is out of date: regenerate it (README)"

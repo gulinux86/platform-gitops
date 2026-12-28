@@ -36,7 +36,18 @@ async def lifespan(_: FastAPI):
 # FastAPI's own /docs asks for /openapi.json, an absolute path the gateway does not
 # route: the service is reached under __PATH__, which the gateway strips. The page
 # below asks for "openapi.json", relative, so it works both locally and behind it.
-app = FastAPI(title="__NAME__", lifespan=lifespan, docs_url=None, redoc_url=None)
+# `servers` is what "Try it out" calls. The schema is also committed as openapi.json, for
+# the catalog; a test keeps the two equal.
+app = FastAPI(
+    title="__NAME__",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    servers=[
+        {"url": "__PATH__", "description": "Through the gateway"},
+        {"url": "/", "description": "Locally"},
+    ],
+)
 
 
 @app.get("/docs", include_in_schema=False)

@@ -31,6 +31,7 @@ push na main ─▶ ci-templates service-release: build ▶ test ▶ scan ▶ pu
 |---|---|
 | Como ele roda | `apps/__NAME__/values.yaml` no app-gitops |
 | Namespace e Application | `tenants/registry/__NAME__.yaml` no platform-gitops |
+| API no catálogo | `openapi.json`, declarado no `catalog-info.yaml` |
 | Imagem | ECR `apps/__NAME__`, tag = commit |
 | Segredos do release | `ECR_PUSH_ROLE_ARN`, `GITOPS_APP_CLIENT_ID`, `GITOPS_APP_PRIVATE_KEY`, definidos pelo onboard-app |
 

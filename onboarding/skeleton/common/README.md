@@ -30,6 +30,7 @@ push to main ─▶ ci-templates service-release: build ▶ test ▶ scan ▶ pu
 |---|---|
 | How it runs | `apps/__NAME__/values.yaml` in app-gitops |
 | Namespace and Application | `tenants/registry/__NAME__.yaml` in platform-gitops |
+| API in the catalog | `openapi.json`, declared in `catalog-info.yaml` |
 | Image | ECR `apps/__NAME__`, tag = commit |
 | Release secrets | `ECR_PUSH_ROLE_ARN`, `GITOPS_APP_CLIENT_ID`, `GITOPS_APP_PRIVATE_KEY`, set by onboard-app |
 

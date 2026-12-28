@@ -1,0 +1,43 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "__NAME__",
+    "version": "0.1.0"
+  },
+  "servers": [
+    {
+      "url": "__PATH__",
+      "description": "Through the gateway"
+    },
+    {
+      "url": "/",
+      "description": "Locally"
+    }
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "summary": "Root",
+        "operationId": "root",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["service", "message", "pod"],
+                  "properties": {
+                    "service": { "type": "string" },
+                    "message": { "type": "string" },
+                    "pod": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

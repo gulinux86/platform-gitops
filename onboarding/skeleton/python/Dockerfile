@@ -9,6 +9,7 @@ RUN pip install --target /deps -r requirements.txt \
  && pip install -r requirements-dev.txt
 COPY app ./app
 COPY tests ./tests
+COPY openapi.json ./
 RUN python -m pytest -q -p no:cacheprovider
 
 # Runtime: distroless Python, numeric non-root user (65532) — the platform's

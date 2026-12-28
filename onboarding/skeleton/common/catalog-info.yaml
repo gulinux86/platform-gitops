@@ -46,6 +46,23 @@ spec:
   owner: __TEAM__
   lifecycle: experimental
   system: services
+  # The APIs tab. A service that calls another one adds consumesApis: [<its name>].
+  providesApis: [__NAME__]
   dependsOn:
     - component:default/app-gitops
     - component:default/ci-templates
+---
+# The service's API: its endpoints on the APIs tab, read from openapi.json.
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: __NAME__
+  description: "API do __NAME__ · __NAME__'s API"
+  tags: [__LANGUAGE__]
+spec:
+  type: openapi
+  lifecycle: experimental
+  owner: __TEAM__
+  system: services
+  definition:
+    $text: ./openapi.json
