@@ -1,0 +1,5 @@
+# teste-node (github.com/gulinux86/teste-node), onboarded by onboard-app. Values in app-gitops
+# (apps/teste-node/).
+name: teste-node
+team: platform
+gateway: true
