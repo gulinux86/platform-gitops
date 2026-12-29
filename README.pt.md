@@ -110,10 +110,11 @@ gh workflow run onboard-app.yml -R gulinux86/platform-gitops -f name=orders -f t
 ```
 
 Rodar de novo retoma de onde parou: um repositório com o tópico `platform-onboarded` é
-dele mesmo. Credenciais: `ONBOARD_TOKEN`, um token fine-grained que consegue criar
-repositórios (um GitHub App não consegue, numa conta pessoal), e — no environment
-`onboarding`, que só faz deploy a partir da `main` — os três segredos de release que
-ele copia para o repositório novo.
+dele mesmo. Credenciais, todas no environment `onboarding`, que só faz deploy a
+partir da `main`: `ONBOARD_TOKEN`, um token fine-grained que consegue criar repositórios
+(um GitHub App não consegue, numa conta pessoal), e os três segredos de release que ele
+copia para o repositório novo. O token precisa de todos os repositórios, com leitura e
+escrita em Actions, Administration, Contents, Pull requests, Secrets e Workflows.
 
 ### `tenants/registry/<name>.yaml`
 
@@ -451,12 +452,13 @@ tenant daqui ainda nomeia: nada neste repositório muda quando isso acontece.
 
 | Branch | Aberto por | O que muda | Merge |
 |---|---|---|---|
-| `release/backstage/<tag>` | o `release.yml` do backstage (job `promote`), como o App `gulinux86-service-release`, depois de cada merge lá | a imagem do Backstage em `components/backstage/backstage.yaml` | à mão, depois de revisar; os mais antigos são fechados quando um mais novo abre |
+| `release/backstage/<tag>` | o `release.yml` do backstage (job `promote`), como o App `gulinux86-platform-release`, depois de cada merge lá | a imagem do Backstage em `components/backstage/backstage.yaml` | à mão, depois de revisar; os mais antigos são fechados quando um mais novo abre |
 | mudanças de tenant e de segredos | `onboard-app`, `app-secret`, `offboard-app` (templates do Backstage) | `tenants/registry/<name>.yaml` | mergeados pelo workflow quando os checks obrigatórios passam |
 
 Eles vêm de um App ou de um token, não do `GITHUB_TOKEN`, para que esta CI rode neles
-como em qualquer outro pull request. O App precisa continuar instalado neste
-repositório.
+como em qualquer outro pull request. O App `gulinux86-platform-release` precisa
+continuar instalado neste repositório, e o `gulinux86-service-release` não pode estar:
+todo repositório de serviço tem a chave dele.
 
 Localmente (helm, PyYAML e um clone do app-gitops):
 
