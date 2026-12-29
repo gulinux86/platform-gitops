@@ -1,0 +1,5 @@
+# teste-token (github.com/gulinux86/teste-token), onboarded by onboard-app. Values in app-gitops
+# (apps/teste-token/).
+name: teste-token
+team: platform
+gateway: true
