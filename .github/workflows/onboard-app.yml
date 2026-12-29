@@ -20,12 +20,10 @@
 # Re-runnable: a repository carrying the `platform-onboarded` topic is this
 # workflow's own, and a run for it resumes where the last one stopped.
 #
-# Credentials:
-#   ONBOARD_TOKEN           repository secret. Fine-grained token: create repositories,
-#                           push, secrets, pull requests. A GitHub App cannot create a
-#                           repository on a personal account; on an organisation it
-#                           replaces this
-#   in the `onboarding` environment (deployments from main only):
+# Credentials, in the `onboarding` environment (deployments from main only):
+#   ONBOARD_TOKEN           fine-grained token: create repositories, push, secrets, pull
+#                           requests. A GitHub App cannot create a repository on a
+#                           personal account; on an organisation it replaces this
 #   ECR_PUSH_ROLE_ARN       } copied into the new repository for its release workflow
 #   GITOPS_APP_CLIENT_ID    }
 #   GITOPS_APP_PRIVATE_KEY  }

@@ -107,10 +107,11 @@ gh workflow run onboard-app.yml -R gulinux86/platform-gitops -f name=orders -f t
 ```
 
 Re-running resumes: a repository with the `platform-onboarded` topic is its own.
-Credentials: `ONBOARD_TOKEN`, a fine-grained token that can create repositories (a
-GitHub App cannot, on a personal account), and — in the `onboarding` environment,
-deployable from `main` only — the three release secrets it copies into the new
-repository.
+Credentials, all in the `onboarding` environment, deployable from `main` only:
+`ONBOARD_TOKEN`, a fine-grained token that can create repositories (a GitHub App
+cannot, on a personal account), and the three release secrets it copies into the new
+repository. The token needs all repositories, with read and write on Actions,
+Administration, Contents, Pull requests, Secrets and Workflows.
 
 ### `tenants/registry/<name>.yaml`
 
@@ -447,11 +448,13 @@ nothing in this repository changes when that happens.
 
 | Branch | Opened by | What it changes | Merge |
 |---|---|---|---|
-| `release/backstage/<tag>` | backstage's `release.yml` (`promote` job), as the `gulinux86-service-release` App, after each merge there | the Backstage image in `components/backstage/backstage.yaml` | by hand, after review; older ones are closed when a newer one opens |
+| `release/backstage/<tag>` | backstage's `release.yml` (`promote` job), as the `gulinux86-platform-release` App, after each merge there | the Backstage image in `components/backstage/backstage.yaml` | by hand, after review; older ones are closed when a newer one opens |
 | tenant and secrets changes | `onboard-app`, `app-secret`, `offboard-app` (Backstage templates) | `tenants/registry/<name>.yaml` | merged by the workflow once the required checks pass |
 
 They come from an App or a token rather than `GITHUB_TOKEN` so that this CI runs on
-them like on any other pull request. The App must stay installed on this repository.
+them like on any other pull request. The `gulinux86-platform-release` App must stay
+installed on this repository, and `gulinux86-service-release` must not be: every
+service repository holds its key.
 
 Locally (helm, PyYAML and a clone of app-gitops):
 
