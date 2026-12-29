@@ -87,7 +87,7 @@ concurrency:
 
 env:
   # service-release, as every new repository pins it. Bump with ci-templates.
-  CI_TEMPLATES_REF: 0b86a220c2ffd7c72867a7f9ca20acb56c7dd08b # master
+  CI_TEMPLATES_REF: 4e868a9a1446b17f7fd30e73ae35e90ab96716ff # master
   TOPIC: platform-onboarded
 
 jobs:
