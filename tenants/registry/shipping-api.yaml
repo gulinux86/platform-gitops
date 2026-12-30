@@ -1,0 +1,5 @@
+# shipping-api (github.com/gulinux86/shipping-api), onboarded by onboard-app. Values in app-gitops
+# (apps/shipping-api/).
+name: shipping-api
+team: platform
+gateway: true
