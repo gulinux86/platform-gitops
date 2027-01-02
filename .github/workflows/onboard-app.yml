@@ -186,6 +186,24 @@ jobs:
             echo "memory=$MEMORY"
           } >>"$GITHUB_OUTPUT"
 
+      # helm and PyYAML, for fits-quota.sh.
+      - name: Install tools
+        run: ./scripts/ci/install-tools.sh
+
+      # Before anything is created: refused only at the tenant's pull request, the
+      # service would be left half onboarded. This clone is thrown away.
+      - name: Quota
+        env:
+          MEMORY: ${{ steps.validate.outputs.memory }}
+        run: |
+          set -euo pipefail
+          FILE="$RUNNER_TEMP/app-gitops/apps/$NAME/values.yaml"
+          mkdir -p "$(dirname "$FILE")"
+          echo '{}' >"$FILE"
+          if [ -n "$CPU" ]; then yq -i '.resources.requests.cpu = strenv(CPU)' "$FILE"; fi
+          if [ -n "$MEMORY" ]; then yq -i '.resources.requests.memory = strenv(MEMORY)' "$FILE"; fi
+          scripts/workflows/fits-quota.sh "$NAME" "$RUNNER_TEMP/app-gitops"
+
       - name: Repository
         env:
           RESUME: ${{ steps.validate.outputs.resume }}

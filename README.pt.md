@@ -436,6 +436,8 @@ Um tenant (`scripts/ci/check_tenants.py`) precisa ter:
 - um Namespace, `app-<name>`, num arquivo de mesmo nome, com o label
   `istio.io/dataplane-mode: ambient`, e `gateway-access: "true"` quando um arquivo de
   valores define uma rota;
+- uma quota em que seus serviços cabem em `maxReplicas` mais o pod de surge. O
+  `app-resources` e o `onboard-app` conferem o mesmo antes de mudar qualquer coisa;
 - Applications chamadas `app-<name>` ou `app-<name>-<service>`, em `argocd`, sob
   `project: apps`, fazendo deploy naquele Namespace, com o resources finalizer e sync
   automático;

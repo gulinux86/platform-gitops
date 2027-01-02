@@ -30,7 +30,10 @@ Per tenant (registry/<name>.yaml, rendered):
   - `gateway-access: "true"` on the Namespace when a values file sets a route.
 Across tenants: no Namespace, Application or release claimed twice.
 
-Usage: scripts/ci/check_tenants.py <app-gitops checkout> <rendered tenants.yaml>
+With --fits <name>, only the quota of that tenant, against the values files as they are
+in the checkout, committed or not: scripts/workflows/fits-quota.sh.
+
+Usage: scripts/ci/check_tenants.py <app-gitops checkout> <rendered tenants.yaml> [--fits <name>]
 """
 
 import pathlib
@@ -252,13 +255,37 @@ def tenant_of(doc):
     return (doc.get("metadata") or {}).get("namespace", "")
 
 
+def fits(name, checkout, docs, errors):
+    """The tenant's quota against the working tree of the checkout."""
+    root = pathlib.Path(checkout)
+    files = sorted((root / "apps" / name).glob("**/values.yaml"))
+    if not files:
+        errors.append(f"apps/{name}/ has no values.yaml")
+        return
+    defaults = yaml.safe_load((root / CHART_PATH / "values.yaml").read_text())
+    needs = [largest(merged(defaults, yaml.safe_load(f.read_text()) or {})) for f in files]
+    own = [d for d in docs if isinstance(d, dict) and tenant_of(d) == f"app-{name}"]
+    check_quota(f"tenants/registry/{name}.yaml", own, needs, errors)
+
+
+def report(summary, errors):
+    for error in errors:
+        print(f"::error::{error}")
+    print(f"{summary}, {len(errors)} problem(s)")
+    return 1 if errors else 0
+
+
 def main():
-    if len(sys.argv) != 3:
+    only = sys.argv[4] if len(sys.argv) == 5 and sys.argv[3] == "--fits" else None
+    if len(sys.argv) != 3 and only is None:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
     repo = AppGitops(sys.argv[1])
     rendered = pathlib.Path(sys.argv[2])
     errors, claims = [], {}
+    if only:
+        fits(only, sys.argv[1], yaml.safe_load_all(rendered.read_text()), errors)
+        return report(f"{only} against its quota", errors)
     grouped = {}
     for doc in yaml.safe_load_all(rendered.read_text()):
         if isinstance(doc, dict):
@@ -271,10 +298,7 @@ def main():
     for key, owners in claims.items():
         if len(owners) > 1:
             errors.append(f"{' '.join(str(k) for k in key)} is claimed by {len(owners)}: {', '.join(owners)}")
-    for error in errors:
-        print(f"::error::{error}")
-    print(f"{len(tenants)} tenant(s), {len(errors)} problem(s)")
-    return 1 if errors else 0
+    return report(f"{len(tenants)} tenant(s)", errors)
 
 
 if __name__ == "__main__":

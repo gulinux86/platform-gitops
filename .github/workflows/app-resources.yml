@@ -1,7 +1,8 @@
 # Change a service's CPU, memory and replicas — what Backstage's "Ajustar recursos"
 # template runs. Writes apps/<name>/values.yaml in app-gitops and merges the pull
 # request once its required checks pass: the chart schema and the cluster's
-# admission policies still decide what is acceptable. Empty inputs keep the current
+# admission policies still decide what is acceptable. Values that do not fit the
+# tenant's quota are refused before the pull request. Empty inputs keep the current
 # value.
 name: app-resources
 run-name: resources ${{ inputs.name }} ${{ inputs.request_id }}
@@ -80,6 +81,10 @@ jobs:
           if [ -n "$MIN" ] && [ -n "$MAX" ] && [ "$MIN" -gt "$MAX" ]; then fail "min_replicas $MIN > max_replicas $MAX"; fi
           [ -n "$CPU$MEMORY$MIN$MAX" ] || fail "nothing to change"
 
+      # helm and PyYAML, for fits-quota.sh.
+      - name: Install tools
+        run: ./scripts/ci/install-tools.sh
+
       - name: app-gitops — values
         run: |
           set -euo pipefail
@@ -96,5 +101,6 @@ jobs:
           if [ -n "$MAX" ]; then MAX="$MAX" yq -i '.autoscaling.maxReplicas = (strenv(MAX) | tonumber)' "$FILE"; fi
           git --no-pager diff
           cd "$GITHUB_WORKSPACE"
+          scripts/workflows/fits-quota.sh "$NAME" "$RUNNER_TEMP/app-gitops"
           scripts/workflows/propose.sh "$RUNNER_TEMP/app-gitops" "$OWNER/app-gitops" "resources/$NAME" \
             "feat($NAME): resources${CPU:+ cpu=$CPU}${MEMORY:+ memory=$MEMORY}${MIN:+ min=$MIN}${MAX:+ max=$MAX}" "$FILE"
