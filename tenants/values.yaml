@@ -10,3 +10,15 @@
 appRepo:
   url: https://github.com/gulinux86/app-gitops
   revision: main
+
+# What one tenant may hold, unless its file raises it with `quota:`. The namespace's
+# total, not per service. The NodePool stops at 20 vCPU and 80Gi for everyone, so
+# without a ceiling one application's HPA can leave the others Pending.
+#
+# A service on the chart's defaults needs 350m and 448Mi at its largest (six replicas
+# and one surge pod); CI refuses a tenant whose values cannot reach their maxReplicas
+# inside its quota.
+quota:
+  cpu: "4"
+  memory: 8Gi
+  pods: 30

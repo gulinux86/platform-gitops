@@ -47,6 +47,7 @@ anyone who can commit to it.
 |---|---|---|
 | Source | this repository | the application repository |
 | Cluster-scoped resources (CRDs, ClusterRole, Namespace) | allowed | **denied** |
+| ResourceQuota, LimitRange, NetworkPolicy, Role, RoleBinding | allowed | **denied** |
 | Destination namespaces | any | the `app-*` prefix |
 
 So a manifest in the application repository cannot install a CRD, grant itself a
@@ -123,6 +124,7 @@ secrets: true         # may read apps/orders/* in Secrets Manager
 manifests: false      # also sync apps/orders/manifests/
 # services: [api, worker]
 # revision: main
+# quota: {cpu: "8", memory: 16Gi, pods: 60}
 ```
 
 | Key | Default | Effect |
@@ -134,8 +136,10 @@ manifests: false      # also sync apps/orders/manifests/
 | `manifests` | `false` | Also syncs `apps/<name>/manifests/` (plain YAML that is not a service). |
 | `services` | — | One Application per service, `app-<name>-<svc>`, from `apps/<name>/<svc>/values.yaml`, all in `app-<name>`. Without it: one service, `apps/<name>/values.yaml`. |
 | `revision` | `main` | app-gitops revision to follow (default in `tenants/values.yaml`). |
+| `quota` | 4 CPU, 8Gi, 30 pods | What the whole namespace may request; set only the keys that differ. CI refuses a tenant whose services do not fit at `maxReplicas` plus one surge pod. |
 
-Any other key fails the render. Every namespace joins the ambient mesh.
+Any other key fails the render. Every namespace joins the ambient mesh,
+enforces Pod Security `restricted` and admits no LoadBalancer or NodePort Service.
 
 The Namespace and Application live here, not in app-gitops, on purpose: the `apps`
 project cannot create a Namespace, and an Application names its own project — a

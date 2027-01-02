@@ -48,6 +48,7 @@ alargada por qualquer um que consiga commitar nele.
 |---|---|---|
 | Origem | este repositório | o repositório de aplicações |
 | Recursos de cluster (CRDs, ClusterRole, Namespace) | permitidos | **negados** |
+| ResourceQuota, LimitRange, NetworkPolicy, Role, RoleBinding | permitidos | **negados** |
 | Namespaces de destino | qualquer um | o prefixo `app-*` |
 
 Assim, um manifesto no repositório de aplicações não consegue instalar um CRD, se dar
@@ -126,6 +127,7 @@ secrets: true         # pode ler apps/orders/* no Secrets Manager
 manifests: false      # sincroniza também apps/orders/manifests/
 # services: [api, worker]
 # revision: main
+# quota: {cpu: "8", memory: 16Gi, pods: 60}
 ```
 
 | Chave | Padrão | Efeito |
@@ -137,8 +139,10 @@ manifests: false      # sincroniza também apps/orders/manifests/
 | `manifests` | `false` | Sincroniza também `apps/<name>/manifests/` (YAML simples que não é um serviço). |
 | `services` | — | Uma Application por serviço, `app-<name>-<svc>`, de `apps/<name>/<svc>/values.yaml`, todas em `app-<name>`. Sem isso: um serviço, `apps/<name>/values.yaml`. |
 | `revision` | `main` | Revisão do app-gitops a seguir (padrão em `tenants/values.yaml`). |
+| `quota` | 4 CPU, 8Gi, 30 pods | O que o namespace inteiro pode pedir; informe só as chaves que mudam. A CI recusa um tenant cujos serviços não cabem em `maxReplicas` mais um pod de surge. |
 
-Qualquer outra chave faz o render falhar. Todo namespace entra no mesh ambient.
+Qualquer outra chave faz o render falhar. Todo namespace entra no mesh ambient,
+aplica o Pod Security `restricted` e não aceita Service LoadBalancer nem NodePort.
 
 O Namespace e a Application ficam aqui, não no app-gitops, de propósito: o projeto
 `apps` não pode criar um Namespace, e uma Application nomeia o próprio projeto — um

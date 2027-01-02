@@ -15,6 +15,9 @@ route from a namespace without `gateway-access` is never attached by the gateway
 
 Per tenant (registry/<name>.yaml, rendered):
   - exactly one Namespace, named app-<x>, labelled into the ambient mesh;
+  - Pod Security `restricted` enforced on it, and one ResourceQuota that fits every
+    service at its largest — maxReplicas plus the surge pod. Plain manifests are not
+    counted;
   - at least one Application, named like the Namespace or after it
     (<namespace>-<service>), in argocd, under `project: apps`, deploying to that
     Namespace in this cluster, with the resources finalizer (deleting the tenant
@@ -43,6 +46,29 @@ NAMESPACE = re.compile(r"^app-[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 VALUES = re.compile(r"^\$values/(apps/([a-z0-9-]+)(?:/([a-z0-9-]+))?/values\.yaml)$")
 FINALIZER = "resources-finalizer.argocd.argoproj.io"
 IN_CLUSTER = "https://kubernetes.default.svc"
+UNITS = {"m": 1e-3, "": 1, "k": 1e3, "M": 1e6, "G": 1e9, "Ki": 2**10, "Mi": 2**20, "Gi": 2**30}
+
+
+def quantity(value):
+    """A Kubernetes quantity (100m, 0.5, 256Mi) as a number."""
+    match = re.match(r"^([0-9.]+)([a-zA-Z]*)$", str(value))
+    if not match or match.group(2) not in UNITS:
+        raise ValueError(f"not a quantity this check reads: {value!r}")
+    return float(match.group(1)) * UNITS[match.group(2)]
+
+
+def merged(defaults, own):
+    """Helm's merge: maps key by key, anything else replaced."""
+    if not isinstance(defaults, dict) or not isinstance(own, dict):
+        return defaults if own is None else own
+    return {k: merged(defaults.get(k), own.get(k)) for k in {**defaults, **own}}
+
+
+def largest(values):
+    """(cpu, memory, pods) a service asks for at maxReplicas, during a rollout."""
+    scaling, requests = values["autoscaling"], values["resources"]["requests"]
+    pods = (scaling["maxReplicas"] if scaling["enabled"] else values["replicas"]) + 1
+    return quantity(requests["cpu"]) * pods, quantity(requests["memory"]) * pods, pods
 
 
 class AppGitops:
@@ -75,7 +101,7 @@ class AppGitops:
         return listed.returncode == 0 and any(n.endswith((".yaml", ".yml")) for n in listed.stdout.split())
 
 
-def check_application(where, app, namespace, repo, errors, claims):
+def check_application(where, app, namespace, repo, errors, claims, needs):
     meta, spec = app.get("metadata") or {}, app.get("spec") or {}
     name = meta.get("name", "?")
     where = f"{where}: Application/{name}"
@@ -144,6 +170,11 @@ def check_application(where, app, namespace, repo, errors, claims):
                 values = yaml.safe_load(text) or {}
                 if ((values.get("route") or {}).get("path")):
                     routed = True
+                defaults = yaml.safe_load(repo.read(revision, f"{CHART_PATH}/values.yaml") or "") or {}
+                try:
+                    needs.append(largest(merged(defaults, values)))
+                except (KeyError, TypeError, ValueError) as error:
+                    errors.append(f"{where} — cannot size {file} against the quota: {error!r}")
             claims.setdefault(("release", namespace, release), []).append(where)
         elif path:
             # A tenant copied from another keeps that one's manifests path, which
@@ -156,6 +187,27 @@ def check_application(where, app, namespace, repo, errors, claims):
         else:
             errors.append(f"{where} — a source with neither path nor ref")
     return routed
+
+
+def check_quota(where, docs, needs, errors):
+    quotas = [d for d in docs if d.get("kind") == "ResourceQuota"]
+    if len(quotas) != 1:
+        errors.append(f"{where} — needs exactly one ResourceQuota (found {len(quotas)})")
+        return
+    hard = quotas[0]["spec"]["hard"]
+    for index, key in enumerate(("requests.cpu", "requests.memory", "pods")):
+        need = sum(n[index] for n in needs)
+        try:
+            limit = quantity(hard[key])
+        except ValueError as error:
+            errors.append(f"{where} — quota {key}: {error}")
+            continue
+        if need > limit * (1 + 1e-9):  # 0.1 * 7 is a hair over 0.7
+            shown = f"{need / 2**20:.0f}Mi" if key == "requests.memory" else f"{need:g}"
+            errors.append(
+                f"{where} — its services need {shown} of {key} at maxReplicas plus the surge pod, and the "
+                f"quota is {hard[key]}: raise `quota:` here or lower them in app-gitops"
+            )
 
 
 def check_tenant(where, docs, repo, errors, claims):
@@ -172,6 +224,8 @@ def check_tenant(where, docs, repo, errors, claims):
         errors.append(f"{where} — Namespace {namespace!r} must be app-<name>: the apps project deploys nowhere else")
     if labels.get("istio.io/dataplane-mode") != "ambient":
         errors.append(f"{where} — Namespace needs istio.io/dataplane-mode: ambient")
+    if labels.get("pod-security.kubernetes.io/enforce") != "restricted":
+        errors.append(f"{where} — Namespace needs pod-security.kubernetes.io/enforce: restricted")
     claims.setdefault(("Namespace", namespace), []).append(where)
 
     for doc in docs:
@@ -181,9 +235,10 @@ def check_tenant(where, docs, repo, errors, claims):
 
     if not applications:
         errors.append(f"{where} — no Application")
-    routed = False
+    routed, needs = False, []
     for app in applications:
-        routed |= check_application(where, app, namespace, repo, errors, claims)
+        routed |= check_application(where, app, namespace, repo, errors, claims, needs)
+    check_quota(where, docs, needs, errors)
     if routed and labels.get("gateway-access") != "true":
         errors.append(f"{where} — a values file sets a route, so the Namespace needs gateway-access: \"true\"")
 

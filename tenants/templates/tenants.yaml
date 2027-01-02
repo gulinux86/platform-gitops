@@ -6,13 +6,17 @@ One tenant per file in registry/. For registry/<name>.yaml this renders:
                                          not one this platform admits
     - gateway-access: "true"             when `gateway: true`
     - platform/team: <team>
+    - pod-security.kubernetes.io/*        always `restricted`
     - platform/secrets: "true"           when `secrets: true`: may read apps/<name>/*
                                          through the ClusterSecretStore `aws`
+  ResourceQuota and LimitRange `tenant`  from `quota:`, over the defaults in values.yaml;
+                                         no LoadBalancer or NodePort Service
   Application(s) under `project: apps`   deploying app-gitops into app-<name>
 
 What it holds is what the application repository may not decide for itself: the
 `apps` AppProject denies cluster-scoped resources, so an application cannot create
-its Namespace; mesh and gateway membership are granted here, not requested there;
+its Namespace, nor a ResourceQuota, LimitRange, NetworkPolicy, Role or RoleBinding in
+it; mesh and gateway membership are granted here, not requested there;
 and the Application objects stay in this repository because an Application names
 its own project — a repository that could write them could name `platform`.
 
@@ -26,7 +30,7 @@ The registry file is validated here and again in CI against app-gitops
 (scripts/ci/check_tenants.py): a typo in a key fails the render rather than being
 ignored.
 */ -}}
-{{- $allowed := list "name" "team" "gateway" "secrets" "manifests" "services" "revision" }}
+{{- $allowed := list "name" "team" "gateway" "secrets" "manifests" "services" "revision" "quota" }}
 {{- range $path, $_ := .Files.Glob "registry/*.yaml" }}
 {{- $t := $.Files.Get $path | fromYaml }}
 {{- if hasKey $t "Error" }}
@@ -48,6 +52,16 @@ ignored.
 {{- $ns := printf "app-%s" $name }}
 {{- $revision := $t.revision | default $.Values.appRepo.revision }}
 {{- $services := $t.services | default list }}
+{{- $ownQuota := $t.quota | default dict }}
+{{- if not (kindIs "map" $ownQuota) }}
+{{- fail (printf "%s: quota must be a map of cpu, memory and pods" $path) }}
+{{- end }}
+{{- range $key, $_ := $ownQuota }}
+{{- if not (hasKey $.Values.quota $key) }}
+{{- fail (printf "%s: unknown quota key %q (allowed: cpu, memory, pods)" $path $key) }}
+{{- end }}
+{{- end }}
+{{- $quota := merge (dict) $ownQuota $.Values.quota }}
 ---
 apiVersion: v1
 kind: Namespace
@@ -62,12 +76,52 @@ metadata:
     gateway-access: "true"
     {{- end }}
     platform/team: {{ $team | quote }}
+    # The API server refuses a pod that runs as root, escalates privileges, keeps a
+    # capability, mounts the host or has no seccomp profile. The service chart already
+    # complies; this holds for what does not come through it. warn and audit repeat it
+    # on the Deployment, which enforce does not look at: without them a refused pod
+    # shows only in the ReplicaSet's events.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
     {{- if $t.secrets }}
     # The ClusterSecretStore `aws` serves only namespaces carrying this. Which keys
     # this one may read — apps/{{ $name }}/* and nothing else — is decided by the
     # admission policy in components/policies/tenant-secrets.yaml.
     platform/secrets: "true"
     {{- end }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant
+  namespace: {{ $ns }}
+spec:
+  hard:
+    requests.cpu: {{ $quota.cpu | quote }}
+    requests.memory: {{ $quota.memory | quote }}
+    limits.memory: {{ $quota.memory | quote }}
+    pods: {{ $quota.pods | quote }}
+    # Traffic enters through the shared gateway. A LoadBalancer Service would also make
+    # an AWS load balancer Terraform never records, which blocks the destroy.
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+---
+# The quota refuses a pod that states no memory or CPU. These defaults are for the one
+# someone runs by hand; workloads state their own (components/policies/workload-resilience.yaml).
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant
+  namespace: {{ $ns }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+      default:
+        memory: 64Mi
 {{- if not $services }}
 {{- include "tenants.application" (dict "app" $ns "ns" $ns "release" $name "values" (printf "apps/%s/values.yaml" $name) "manifests" (ternary (printf "apps/%s/manifests" $name) "" (eq $t.manifests true)) "revision" $revision "root" $) }}
 {{- else }}
